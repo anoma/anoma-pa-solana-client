@@ -26,9 +26,11 @@ import {
   decodeBool,
   returnedBytes,
   type DeniedLogicRef,
+  type ExpirableBlob,
   type SettlementAccounts,
+  type Transaction,
 } from "./contract.js";
-import { BindingsError } from "./error.js";
+import { BindingsError, ContractError } from "./error.js";
 import { idl } from "./idl.js";
 
 const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
@@ -38,11 +40,11 @@ const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const key = (n: number): Address => getAddressDecoder().decode(new Uint8Array(32).fill(n));
 
 /** What `f` throws, or a failure when it returns. */
-function thrown(f: () => unknown): BindingsError {
+function thrown(f: () => unknown): BindingsError | ContractError {
   try {
     f();
   } catch (e) {
-    if (e instanceof BindingsError) return e;
+    if (e instanceof BindingsError || e instanceof ContractError) return e;
     throw e;
   }
   throw new Error("returned without throwing");
@@ -143,7 +145,7 @@ describe("the reads computed from the state", () => {
 
 describe("ProtocolAdapterInstance's reads", () => {
   // Nothing listens on port 1, so every request fails.
-  it("fail with RpcTransportError when the RPC cannot answer, naming the account", async () => {
+  it("fail with TransportError when the RPC cannot answer, naming the account", async () => {
     const unreachable = new ProtocolAdapterInstance(key(9), createSolanaRpc("http://127.0.0.1:1"));
     for (const [what, read] of [
       ["the adapter's state", () => unreachable.paused()],
@@ -151,8 +153,8 @@ describe("ProtocolAdapterInstance's reads", () => {
     ] as const) {
       const e = await read().catch((error: unknown) => error);
       console.log(`${what}: ${String(e)}`);
-      expect(e, what).toBeInstanceOf(BindingsError);
-      expect(e, what).toMatchObject({ detail: { kind: "RpcTransportError", what: expect.stringMatching(new RegExp(`^${what} `)) } });
+      expect(e, what).toBeInstanceOf(ContractError);
+      expect(e, what).toMatchObject({ detail: { kind: "TransportError", what: expect.stringMatching(new RegExp(`^${what} `)) } });
     }
   });
 
@@ -165,7 +167,7 @@ describe("ProtocolAdapterInstance's reads", () => {
     expect(await unreachable.isCommitmentTreeRootHistorical(PADDING_LEAF)).toBe(true);
     const e = await unreachable.isCommitmentTreeRootHistorical(new Uint8Array(32).fill(0x99)).catch((error: unknown) => error);
     console.log(`another root: ${String(e)}`);
-    expect(e).toMatchObject({ detail: { kind: "RpcTransportError", what: expect.stringMatching(/^the root marker /) } });
+    expect(e).toMatchObject({ detail: { kind: "TransportError", what: expect.stringMatching(/^the root marker /) } });
   });
 });
 
@@ -180,7 +182,6 @@ function parts(ix: Instruction): { accounts: readonly AccountMeta[]; data: Uint8
 // (byte i of a large input is i mod 256).
 const pa = key(9);
 const adapter = new ProtocolAdapterInstance(pa, createSolanaRpc("http://127.0.0.1:1"));
-const encode = (s: string) => new TextEncoder().encode(s);
 const large = (n: number) => Uint8Array.from({ length: n }, (_, i) => i % 256);
 const entries: DeniedLogicRef[] = [
   { logicRef: new Uint8Array(32).fill(7), consumed: false },
@@ -204,6 +205,44 @@ const settlement = (newRootMarker: Address | null, remaining: boolean): Settleme
     : [],
 });
 const U64_MAX = 2n ** 64n - 1n;
+/** `n` bytes of the value `v`. */
+const filled = (n: number, v: number) => new Uint8Array(n).fill(v);
+/** The integer of 32 bytes `v`, as the Rust fixture's `U256LeBytes([v; 32])`. */
+const repeatedU256 = (v: number) => BigInt(`0x${v.toString(16).padStart(2, "0").repeat(32)}`);
+/**
+ * The Rust fixture's transaction: one action consuming a resource and
+ * creating one, each field a distinct byte, the created resource's external
+ * payload a blob of `blobLen` bytes (`large`).
+ */
+const transaction = (blobLen: number): Transaction => {
+  const resource = (consumed: boolean, n: number, root: Uint8Array, externalPayload: ExpirableBlob[]) => ({
+    consumed,
+    tag: filled(32, n),
+    logicRef: filled(32, n + 1),
+    commitmentTreeRoot: root,
+    appData: {
+      resourcePayload: [{ deletionCriterion: "Never" as const, blob: filled(4, n) }],
+      discoveryPayload: [],
+      externalPayload,
+      applicationPayload: [],
+    },
+  });
+  return {
+    actions: [
+      {
+        resources: [
+          resource(true, 30, filled(32, 32), []),
+          resource(false, 40, filled(32, 0), [{ deletionCriterion: "Immediately", blob: large(blobLen) }]),
+        ],
+        unitDelta: { x: repeatedU256(50), y: repeatedU256(51) },
+        actionTreeRoot: filled(32, 52),
+      },
+    ],
+    deltaProof: filled(65, 53),
+    aggregationProof: filled(260, 54),
+    kindTreeRoot: filled(32, 55),
+  };
+};
 
 /** The fixture entry: an instruction the Rust crate's builder built for the inputs above. */
 interface FixtureInstruction {
@@ -255,10 +294,10 @@ describe("ProtocolAdapterInstance's builders, against the Rust crate's", () => {
     ["txdata_extend", () => adapter.txdataExtendIx(key(1), 7n, 900n)],
     ["txdata_close", () => adapter.txdataCloseIx(key(1), key(2), 7n)],
     ["txdata_close_expired", () => adapter.txdataCloseExpiredIx(key(3), key(2), key(1), 7n)],
-    ["settle", () => adapter.settleIx(key(1), encode("input"), settlement(key(10), true))],
-    ["settle_no_marker", () => adapter.settleIx(key(1), encode("input"), settlement(null, false))],
-    ["settle_large", () => adapter.settleIx(key(1), large(1500), settlement(key(10), true))],
-    ["settle_from_txdata", () => adapter.settleFromTxdataIx(key(1), 7n, settlement(key(10), true))],
+    ["execute", () => adapter.executeIx(key(1), transaction(8), settlement(key(10), true))],
+    ["execute_no_marker", () => adapter.executeIx(key(1), transaction(8), settlement(null, false))],
+    ["execute_large", () => adapter.executeIx(key(1), transaction(1500), settlement(key(10), true))],
+    ["execute_from_txdata", () => adapter.executeFromTxdataIx(key(1), 7n, settlement(key(10), true))],
   ];
 
   it("builds every instruction the Rust crate does, byte for byte and account for account", async () => {

@@ -43,8 +43,8 @@ solana-sdk-ids = { version = "3", optional = true }
 serde_json = { version = "1.0", optional = true }
 solana-cluster-type = { version = "3", optional = true }
 
-# The settlement input (`arm` feature): a proven ARM transaction in the form
-# the adapter settles. Without the prover: no `prove` feature.
+# The conversion (`arm` feature): a proven ARM transaction in the form the
+# adapter executes. Without the prover: no `prove` feature.
 anoma-rm-risc0 = { version = "2.0.0-rc.9", default-features = false, features = ["transaction"], optional = true }
 risc0-zkvm = { version = "3.1.0", default-features = false, optional = true }
 
@@ -59,6 +59,8 @@ solana-transaction-error = { version = "3", optional = true }
 base64 = { version = "0.22", optional = true }
 # The instance's errors (`error`), derived as pa-evm's bindings derive theirs.
 thiserror = { version = "2", optional = true }
+dotenvy = { version = "0.15.7", optional = true }
+url = { version = "2", optional = true }
 
 # Estimate (`estimate` feature): a settlement run in a local SVM on the
 # cluster's accounts as of one read, with the cluster's active features.
@@ -124,9 +126,9 @@ solana = [
   "dep:serde_json",
   "dep:solana-cluster-type",
 ]
-# The settlement input: a proven ARM transaction with its aggregation proof
-# re-encoded as the verifier-router seal the adapter decodes.
-arm = ["dep:anoma-rm-risc0", "dep:risc0-zkvm"]
+# The conversion: a proven ARM transaction as the adapter's `Transaction`, its
+# aggregation proof re-encoded as the verifier-router seal the adapter decodes.
+arm = ["solana", "dep:anoma-rm-risc0", "dep:risc0-zkvm"]
 # Submission: the forwarder registry each forwarder's client plugs into, and
 # a settlement prepared and planned over an RPC.
 rpc = [
@@ -139,6 +141,8 @@ rpc = [
   "dep:solana-transaction-error",
   "dep:base64",
   "dep:thiserror",
+  "dep:dotenvy",
+  "dep:url",
 ]
 # Estimate: a settlement run before it is proven, as pa-evm's integrators
 # estimate `execute` with the verifier's code overridden.

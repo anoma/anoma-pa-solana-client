@@ -45,12 +45,8 @@ use solana_transaction_status_client_types::{
 #[derive(serde::Deserialize)]
 struct Fixture {
     selector: String,
+    /// The Borsh encoding of the adapter's `Transaction`.
     tx_b64: String,
-    consumed_nullifiers_b64: Vec<String>,
-    created_commitments_b64: Vec<String>,
-    /// The consumed roots other than the initial one; absent when there are none.
-    #[serde(default)]
-    historical_roots_b64: Vec<String>,
 }
 
 struct Args {
@@ -99,13 +95,6 @@ fn b64(s: &str) -> Vec<u8> {
         .expect("fixture field is base64")
 }
 
-fn b64_32s(fields: &[String]) -> Vec<[u8; 32]> {
-    fields
-        .iter()
-        .map(|s| b64(s).try_into().expect("32-byte fixture field"))
-        .collect()
-}
-
 /// Send `transaction` as one v1 transaction, the shape every submitter
 /// sends. Prints the wire size and the accounts it names.
 fn send(
@@ -146,6 +135,11 @@ fn main() {
         serde_json::from_str(&std::fs::read_to_string(&args.fixture).expect("read fixture"))
             .expect("fixture json");
     let tx_bytes = b64(&fixture.tx_b64);
+    let transaction =
+        anoma_pa_solana_client::generated::protocol_adapter::types::Transaction::try_from_slice(
+            &tx_bytes,
+        )
+        .expect("the fixture's tx_b64 is the Borsh encoding of the adapter's Transaction");
     println!(
         "payer {} | adapter {} | fixture {} ({} bytes, selector {})",
         payer.pubkey(),
@@ -213,13 +207,10 @@ fn main() {
         SettlementRequest {
             pa_program: args.pa,
             payer: payer.pubkey(),
-            input: &tx_bytes,
+            transaction: &transaction,
             state: &state,
             verifier,
             verifier_program: verifier_program_of(&client, &verifier.entry()),
-            nullifiers: &b64_32s(&fixture.consumed_nullifiers_b64),
-            consumed_roots: &b64_32s(&fixture.historical_roots_b64),
-            created: &b64_32s(&fixture.created_commitments_b64),
             accounts: CallAccounts {
                 segments: call_segments,
                 preceding: vec![],
@@ -234,14 +225,14 @@ fn main() {
     // 4. Settle: in one transaction, or upload, settle, then close the upload
     //    whatever the outcome, so a refused settlement does not strand its rent.
     let settle_sig = match &plan.upload {
-        None => send(&client, &payer, &plan.settle, "settle"),
+        None => send(&client, &payer, &plan.execute, "execute"),
         Some(upload) => {
             send(&client, &payer, &upload.init, "txdata_init");
             let settled = (|| {
                 for (i, write) in upload.writes.iter().enumerate() {
                     try_send(&client, &payer, write, &format!("txdata_write[{i}]"))?;
                 }
-                try_send(&client, &payer, &plan.settle, "settle_from_txdata")
+                try_send(&client, &payer, &plan.execute, "execute_from_txdata")
             })();
             send(&client, &payer, &upload.close, "txdata_close");
             settled.unwrap_or_else(|e| panic!("{e}"))

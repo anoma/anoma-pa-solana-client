@@ -8,22 +8,59 @@ use solana_instruction::Instruction;
 use solana_message::{Hash, Message, VersionedMessage};
 use solana_pubkey::Pubkey;
 use solana_rpc_client::nonblocking::rpc_client::RpcClient;
+use solana_rpc_client_api::client_error::Error as ClientError;
 use solana_rpc_client_api::config::RpcSimulateTransactionConfig;
 use solana_rpc_client_api::response::{UiReturnDataEncoding, UiTransactionReturnData};
 use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
+use solana_transaction_error::TransactionError;
 
 use crate::accounts::decode_pa_state;
 use crate::addresses::{clusters, protocol_adapter_address, Environment};
-use crate::error::{rpc_transport_error, BindingsError, BindingsResult};
+use crate::error::{BindingsError, BindingsResult};
 use crate::generated::protocol_adapter::accounts::PAStateAccount;
 use crate::generated::protocol_adapter::constants::EMPTY_KIND_TREE_ROOT;
-use crate::generated::protocol_adapter::types::DeniedLogicRef;
+use crate::generated::protocol_adapter::types::{DeniedLogicRef, Transaction};
 use crate::instructions::{self, SettlementAccounts};
 use crate::merkle::{hash_two, PADDING_LEAF};
 use crate::pda::{
     derive_nullifier_pda, derive_pa_state_pda, derive_root_marker_pda, AdapterVerifier,
 };
+
+/// Why a read of an instance failed, as alloy's `contract::Error` for the
+/// calls of the instances pa-evm's bindings return.
+#[derive(thiserror::Error, Debug)]
+pub enum Error {
+    /// An RPC request failed: retrying may succeed.
+    #[error("The RPC transport returned an error fetching {what}: {error}")]
+    TransportError {
+        what: String,
+        #[source]
+        error: ClientError,
+    },
+    /// An account the answer is read from does not exist.
+    #[error("the account {address} does not exist")]
+    AccountMissing { address: Pubkey },
+    /// What the chain holds does not decode.
+    #[error("{what} does not decode: {error}")]
+    Decode { what: String, error: String },
+    /// A simulated instruction failed.
+    #[error("the simulation failed: {error}; logs: {logs:?}")]
+    Simulation {
+        error: TransactionError,
+        logs: Vec<String>,
+    },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The error an RPC request for `what` failed with.
+pub fn transport_error(what: &str) -> impl FnOnce(ClientError) -> Error + '_ {
+    move |error| Error::TransportError {
+        what: what.to_owned(),
+        error,
+    }
+}
 
 /// Returns a protocol adapter instance of the environment for the given RPC
 /// client.
@@ -34,7 +71,7 @@ pub async fn protocol_adapter(
     let genesis_hash = rpc
         .get_genesis_hash()
         .await
-        .map_err(rpc_transport_error("the genesis hash"))?;
+        .map_err(BindingsError::RpcTransportError)?;
     let address = recorded_address(environment, &genesis_hash)?;
     Ok(ProtocolAdapterInstance::new(address, rpc))
 }
@@ -74,17 +111,17 @@ impl<'a> ProtocolAdapterInstance<'a> {
         derive_pa_state_pda(&self.address).0
     }
 
-    async fn state(&self) -> BindingsResult<PAStateAccount> {
+    async fn state(&self) -> Result<PAStateAccount> {
         let address = self.pa_state();
         let what = format!("the adapter's state {address}");
         let account = self
             .rpc
             .get_account_with_commitment(&address, self.rpc.commitment())
             .await
-            .map_err(rpc_transport_error(&what))?
+            .map_err(transport_error(&what))?
             .value
-            .ok_or(BindingsError::AccountMissing { address })?;
-        decode_pa_state(&account.data).map_err(|e| BindingsError::Decode {
+            .ok_or(Error::AccountMissing { address })?;
+        decode_pa_state(&account.data).map_err(|e| Error::Decode {
             what,
             error: e.to_string(),
         })
@@ -92,18 +129,18 @@ impl<'a> ProtocolAdapterInstance<'a> {
 
     /// Whether the account at `address` exists and the adapter owns it: a
     /// marker the adapter created.
-    async fn is_marker(&self, address: Pubkey, what: &str) -> BindingsResult<bool> {
+    async fn is_marker(&self, address: Pubkey, what: &str) -> Result<bool> {
         let account = self
             .rpc
             .get_account_with_commitment(&address, self.rpc.commitment())
             .await
-            .map_err(rpc_transport_error(&format!("{what} {address}")))?
+            .map_err(transport_error(&format!("{what} {address}")))?
             .value;
         Ok(account.is_some_and(|account| account.owner == self.address))
     }
 
     /// `paused()`.
-    pub async fn paused(&self) -> BindingsResult<bool> {
+    pub async fn paused(&self) -> Result<bool> {
         Ok(self.state().await?.paused)
     }
 
@@ -115,7 +152,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
         ix: Instruction,
         fee_payer: &Pubkey,
         what: &str,
-    ) -> BindingsResult<T> {
+    ) -> Result<T> {
         let message = Message::new(&[ix], Some(fee_payer));
         let unsigned = VersionedTransaction {
             signatures: vec![
@@ -136,10 +173,10 @@ impl<'a> ProtocolAdapterInstance<'a> {
                 },
             )
             .await
-            .map_err(rpc_transport_error(&format!("the simulation of {what}")))?
+            .map_err(transport_error(&format!("the simulation of {what}")))?
             .value;
         if let Some(error) = simulated.err {
-            return Err(BindingsError::Simulation {
+            return Err(Error::Simulation {
                 error: error.into(),
                 logs: simulated.logs.unwrap_or_default(),
             });
@@ -150,7 +187,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
     /// `riscZeroVerifierPaused()`: whether the router has paused the
     /// verifier the build's selector routes to, `fee_payer` paying for the
     /// simulations (`view`).
-    pub async fn risc_zero_verifier_paused(&self, fee_payer: &Pubkey) -> BindingsResult<bool> {
+    pub async fn risc_zero_verifier_paused(&self, fee_payer: &Pubkey) -> Result<bool> {
         let verifier = self.verifier(fee_payer).await?;
         self.view(
             self.risc_zero_verifier_paused_ix(&verifier),
@@ -161,7 +198,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
     }
 
     /// `RISC_ZERO_VERIFIER_ROUTER()`, `fee_payer` paying for the simulation.
-    pub async fn risc_zero_verifier_router(&self, fee_payer: &Pubkey) -> BindingsResult<Pubkey> {
+    pub async fn risc_zero_verifier_router(&self, fee_payer: &Pubkey) -> Result<Pubkey> {
         self.view(
             self.risc_zero_verifier_router_ix(),
             fee_payer,
@@ -171,7 +208,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
     }
 
     /// `RISC_ZERO_VERIFIER_SELECTOR()`, `fee_payer` paying for the simulation.
-    pub async fn risc_zero_verifier_selector(&self, fee_payer: &Pubkey) -> BindingsResult<[u8; 4]> {
+    pub async fn risc_zero_verifier_selector(&self, fee_payer: &Pubkey) -> Result<[u8; 4]> {
         self.view(
             self.risc_zero_verifier_selector_ix(),
             fee_payer,
@@ -182,7 +219,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
 
     /// The verifier the deployed build verifies with: its router and
     /// selector, `fee_payer` paying for the simulations.
-    pub async fn verifier(&self, fee_payer: &Pubkey) -> BindingsResult<AdapterVerifier> {
+    pub async fn verifier(&self, fee_payer: &Pubkey) -> Result<AdapterVerifier> {
         Ok(AdapterVerifier {
             router: self.risc_zero_verifier_router(fee_payer).await?,
             selector: self.risc_zero_verifier_selector(fee_payer).await?,
@@ -190,42 +227,39 @@ impl<'a> ProtocolAdapterInstance<'a> {
     }
 
     /// `commitmentCount()`.
-    pub async fn commitment_count(&self) -> BindingsResult<u64> {
+    pub async fn commitment_count(&self) -> Result<u64> {
         Ok(self.state().await?.next_index)
     }
 
     /// `commitmentTreeDepth()`.
-    pub async fn commitment_tree_depth(&self) -> BindingsResult<u8> {
+    pub async fn commitment_tree_depth(&self) -> Result<u8> {
         Ok(self.state().await?.current_depth)
     }
 
     /// `commitmentTreeCapacity()`.
-    pub async fn commitment_tree_capacity(&self) -> BindingsResult<u64> {
+    pub async fn commitment_tree_capacity(&self) -> Result<u64> {
         Ok(capacity(&self.state().await?))
     }
 
     /// `commitmentTreeLeftSiblings()`, from the leaf level up.
-    pub async fn commitment_tree_left_siblings(&self) -> BindingsResult<Vec<[u8; 32]>> {
+    pub async fn commitment_tree_left_siblings(&self) -> Result<Vec<[u8; 32]>> {
         Ok(self.state().await?.frontier)
     }
 
     /// `commitmentTreeEmptySubtreeRoots()`, from the leaf level up.
-    pub async fn commitment_tree_empty_subtree_roots(&self) -> BindingsResult<Vec<[u8; 32]>> {
+    pub async fn commitment_tree_empty_subtree_roots(&self) -> Result<Vec<[u8; 32]>> {
         Ok(empty_subtree_roots(&self.state().await?))
     }
 
     /// `latestCommitmentTreeRoot()`.
-    pub async fn latest_commitment_tree_root(&self) -> BindingsResult<[u8; 32]> {
+    pub async fn latest_commitment_tree_root(&self) -> Result<[u8; 32]> {
         Ok(self.state().await?.root)
     }
 
     /// `isCommitmentTreeRootHistorical(root)`: `root` is the tree's initial
     /// root, the padding leaf, which has no marker, or the adapter holds
     /// `root`'s marker.
-    pub async fn is_commitment_tree_root_historical(
-        &self,
-        root: &[u8; 32],
-    ) -> BindingsResult<bool> {
+    pub async fn is_commitment_tree_root_historical(&self, root: &[u8; 32]) -> Result<bool> {
         if *root == PADDING_LEAF {
             return Ok(true);
         }
@@ -235,13 +269,13 @@ impl<'a> ProtocolAdapterInstance<'a> {
 
     /// `isNullifierContained(nullifier)`: the adapter holds `nullifier`'s
     /// marker.
-    pub async fn is_nullifier_contained(&self, nullifier: &[u8; 32]) -> BindingsResult<bool> {
+    pub async fn is_nullifier_contained(&self, nullifier: &[u8; 32]) -> Result<bool> {
         let marker = derive_nullifier_pda(&self.address, &self.pa_state(), nullifier).0;
         self.is_marker(marker, "the nullifier marker").await
     }
 
     /// `getKindTreeRoot()`.
-    pub async fn get_kind_tree_root(&self) -> BindingsResult<[u8; 32]> {
+    pub async fn get_kind_tree_root(&self) -> Result<[u8; 32]> {
         Ok(self.state().await?.kind_tree_root)
     }
 
@@ -251,11 +285,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
     }
 
     /// `isLogicRefDenied(logicRef, consumed)`.
-    pub async fn is_logic_ref_denied(
-        &self,
-        logic_ref: &[u8; 32],
-        consumed: bool,
-    ) -> BindingsResult<bool> {
+    pub async fn is_logic_ref_denied(&self, logic_ref: &[u8; 32], consumed: bool) -> Result<bool> {
         Ok(is_logic_ref_denied(
             &self.state().await?,
             logic_ref,
@@ -264,7 +294,7 @@ impl<'a> ProtocolAdapterInstance<'a> {
     }
 
     /// `owner()`: the zero key once the ownership is renounced.
-    pub async fn owner(&self) -> BindingsResult<Pubkey> {
+    pub async fn owner(&self) -> Result<Pubkey> {
         Ok(self.state().await?.owner)
     }
 
@@ -418,24 +448,24 @@ impl<'a> ProtocolAdapterInstance<'a> {
         instructions::txdata_close_expired_ix(&self.address, payer, refund, upload_id, authority)
     }
 
-    /// `settle` of `input`, paid for by `payer`.
-    pub fn settle_ix(
+    /// `execute(transaction)`, paid for by `payer`.
+    pub fn execute_ix(
         &self,
         payer: &Pubkey,
-        input: &[u8],
+        transaction: &Transaction,
         settlement: SettlementAccounts,
     ) -> Instruction {
-        instructions::settle_ix(&self.address, payer, input, settlement)
+        instructions::execute_ix(&self.address, payer, transaction, settlement)
     }
 
-    /// `settle_from_txdata` of `authority`'s upload `upload_id`.
-    pub fn settle_from_txdata_ix(
+    /// `execute_from_txdata` of `authority`'s upload `upload_id`.
+    pub fn execute_from_txdata_ix(
         &self,
         authority: &Pubkey,
         upload_id: u64,
         settlement: SettlementAccounts,
     ) -> Instruction {
-        instructions::settle_from_txdata_ix(&self.address, authority, upload_id, settlement)
+        instructions::execute_from_txdata_ix(&self.address, authority, upload_id, settlement)
     }
 }
 
@@ -467,9 +497,9 @@ fn is_logic_ref_denied(state: &PAStateAccount, logic_ref: &[u8; 32], consumed: b
 fn returned<T: AnchorDeserialize>(
     program: &Pubkey,
     return_data: Option<UiTransactionReturnData>,
-) -> BindingsResult<T> {
+) -> Result<T> {
     let what = format!("the return data of {program}");
-    let decode = |error: String| BindingsError::Decode {
+    let decode = |error: String| Error::Decode {
         what: what.clone(),
         error,
     };
@@ -654,7 +684,7 @@ mod tests {
             let result = returned::<bool>(&program, data);
             println!("{what}: {result:?}");
             assert!(
-                matches!(result, Err(BindingsError::Decode { .. })),
+                matches!(result, Err(Error::Decode { .. })),
                 "{what}: {result:?}"
             );
         }
@@ -686,6 +716,12 @@ mod tests {
         let pa = key(9);
         let adapter = ProtocolAdapterInstance::new(pa, &rpc);
         assert_eq!(adapter.address(), pa);
+        let transaction = Transaction {
+            actions: vec![],
+            delta_proof: vec![1; 65],
+            aggregation_proof: vec![2; 260],
+            kind_tree_root: [3; 32],
+        };
         let settlement = SettlementAccounts {
             new_root_marker: None,
             verifier_router_program: key(11),
@@ -802,14 +838,14 @@ mod tests {
                 instructions::txdata_close_expired_ix(&pa, &key(2), &key(3), 7, &key(1)),
             ),
             (
-                "settle",
-                adapter.settle_ix(&key(1), b"input", settlement.clone()),
-                instructions::settle_ix(&pa, &key(1), b"input", settlement.clone()),
+                "execute",
+                adapter.execute_ix(&key(1), &transaction, settlement.clone()),
+                instructions::execute_ix(&pa, &key(1), &transaction, settlement.clone()),
             ),
             (
-                "settle_from_txdata",
-                adapter.settle_from_txdata_ix(&key(1), 7, settlement.clone()),
-                instructions::settle_from_txdata_ix(&pa, &key(1), 7, settlement.clone()),
+                "execute_from_txdata",
+                adapter.execute_from_txdata_ix(&key(1), 7, settlement.clone()),
+                instructions::execute_from_txdata_ix(&pa, &key(1), 7, settlement.clone()),
             ),
         ] {
             println!("{name}: {} accounts", built.accounts.len());
@@ -854,7 +890,7 @@ mod tests {
             .await;
         println!("another root: {other:?}");
         assert!(
-            matches!(other, Err(BindingsError::RpcTransportError { .. })),
+            matches!(other, Err(Error::TransportError { .. })),
             "any other root is read from its marker, got {other:?}"
         );
     }

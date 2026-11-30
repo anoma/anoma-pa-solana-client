@@ -13,19 +13,17 @@ use anchor::error::ERROR_CODE_OFFSET;
 use anchor::AccountDeserialize;
 
 use crate::accounts::decode_pa_state;
-use crate::contract::ProtocolAdapterInstance;
-use crate::error::BindingsError;
+use crate::contract::{self, ProtocolAdapterInstance};
+use crate::conversion::{placeholder_transaction, ConversionError};
 use crate::forwarders::{AccountsError, Forwarders};
 use crate::generated::protocol_adapter::accounts::PAStateAccount;
 use crate::generated::protocol_adapter::error::ProtocolAdapterError;
+use crate::generated::protocol_adapter::types;
 use crate::generated::verifier_router::accounts::VerifierEntry;
 use crate::pda::{derive_pa_state_pda, AdapterVerifier};
 use crate::settlement::{
-    plan_settlement, CallAccounts, PlanError, SettlementPlan, SettlementRequest,
-};
-use crate::settlement_input::{
-    external_calls, proven_settlement_input_len, settled_resources, settlement_input,
-    SettledResources, SettlementInputError,
+    external_calls, plan_settlement, settled_resources, CallAccounts, PlanError, SettledResources,
+    SettlementPlan, SettlementRequest,
 };
 
 /// Why a settlement could not be prepared, planned or estimated.
@@ -34,15 +32,15 @@ pub enum SubmissionError {
     /// An RPC request failed: retrying may succeed.
     Rpc { what: String, error: String },
     /// Reading the verifier the adapter's build verifies with failed.
-    Verifier(BindingsError),
+    Verifier(contract::Error),
     /// An account the settlement reads does not exist.
     MissingAccount { what: String },
     /// An account the chain holds does not decode.
     Decode { what: String, error: String },
     /// The transaction's calls have no accounts.
     Accounts(AccountsError),
-    /// The transaction is not one the adapter settles.
-    Input(SettlementInputError),
+    /// The transaction has no form the adapter executes (`conversion`).
+    Conversion(ConversionError),
     /// The settlement cannot be planned.
     Plan(PlanError),
     /// The estimate's read names more accounts than one RPC read returns
@@ -79,7 +77,7 @@ impl fmt::Display for SubmissionError {
             Self::MissingAccount { what } => write!(f, "{what} does not exist"),
             Self::Decode { what, error } => write!(f, "{what} does not decode: {error}"),
             Self::Accounts(e) => write!(f, "the external calls' accounts: {e}"),
-            Self::Input(e) => write!(f, "the transaction: {e}"),
+            Self::Conversion(e) => write!(f, "the transaction: {e}"),
             Self::Plan(e) => write!(f, "the settlement cannot be planned: {e}"),
             #[cfg(feature = "estimate")]
             Self::TooManyAccounts { accounts } => write!(
@@ -122,9 +120,9 @@ impl From<AccountsError> for SubmissionError {
     }
 }
 
-impl From<SettlementInputError> for SubmissionError {
-    fn from(e: SettlementInputError) -> Self {
-        Self::Input(e)
+impl From<ConversionError> for SubmissionError {
+    fn from(e: ConversionError) -> Self {
+        Self::Conversion(e)
     }
 }
 
@@ -275,8 +273,11 @@ impl Submission {
         payer: Pubkey,
         transaction: Transaction,
     ) -> Result<Self, SubmissionError> {
-        let resources = settled_resources(&transaction)?;
-        let calls = external_calls(&transaction)?;
+        // The resources and the calls are the proof's statement, which a
+        // placeholder proof leaves as it is.
+        let statement = placeholder_transaction(&transaction, adapter.verifier.selector)?;
+        let resources = settled_resources(&statement);
+        let calls = external_calls(&statement)?;
         let accounts = forwarders.accounts(rpc, &calls).await?;
         Ok(Self {
             adapter,
@@ -297,28 +298,29 @@ impl Submission {
         &self.resources
     }
 
-    fn request<'a>(&'a self, input: &'a [u8]) -> SettlementRequest<'a> {
-        self.request_with(input, &self.adapter.state, self.adapter.verifier_program)
+    fn request<'a>(&'a self, transaction: &'a types::Transaction) -> SettlementRequest<'a> {
+        self.request_with(
+            transaction,
+            &self.adapter.state,
+            self.adapter.verifier_program,
+        )
     }
 
-    /// The request settling `input` against `state`, whose proofs
+    /// The request executing `transaction` against `state`, whose proofs
     /// `verifier_program` verifies for the build's verifier.
     pub(crate) fn request_with<'a>(
         &'a self,
-        input: &'a [u8],
+        transaction: &'a types::Transaction,
         state: &'a PAStateAccount,
         verifier_program: Pubkey,
     ) -> SettlementRequest<'a> {
         SettlementRequest {
             pa_program: self.adapter.address,
             payer: self.payer,
-            input,
+            transaction,
             state,
             verifier: self.adapter.verifier,
             verifier_program,
-            nullifiers: &self.resources.nullifiers,
-            consumed_roots: &self.resources.consumed_roots,
-            created: &self.resources.created,
             accounts: self.accounts.clone(),
         }
     }
@@ -331,24 +333,25 @@ impl Submission {
         upload_id: u64,
         expires_slot: u64,
     ) -> Result<SettlementPlan, SubmissionError> {
-        let input = settlement_input(self.transaction.clone())?;
+        let transaction = types::Transaction::try_from(self.transaction.clone())?;
         Ok(plan_settlement(
-            self.request(&input),
+            self.request(&transaction),
             upload_id,
             expires_slot,
         )?)
     }
 
     /// How many transactions the settlement of the transaction sends once it
-    /// is proven, known before it is: `plan_settlement`'s for an input of the
-    /// proven input's length (`proven_settlement_input_len`).
+    /// is proven, known before it is: `plan_settlement`'s for the transaction
+    /// with a placeholder of the proof's length (`placeholder_transaction`).
     pub fn proven_settlement_transaction_count(&self) -> Result<usize, SubmissionError> {
-        // A plan's transactions depend on its input's length alone, and the
-        // upload id and expiry slot are fixed-width, so any input of that
+        // A plan's transactions depend on the transaction's length alone, and
+        // the upload id and expiry slot are fixed-width, so any proof of that
         // length and any upload give them, as any blockhash gives a message's
         // size.
-        let input = vec![0; proven_settlement_input_len(&self.transaction)?];
-        Ok(plan_settlement(self.request(&input), 0, 0)?.transaction_count())
+        let placeholder =
+            placeholder_transaction(&self.transaction, self.adapter.verifier.selector)?;
+        Ok(plan_settlement(self.request(&placeholder), 0, 0)?.transaction_count())
     }
 }
 
@@ -455,7 +458,7 @@ mod tests {
     async fn an_unproven_transaction_settles_in_as_many_transactions_as_its_proven_one() {
         // One resource each way settles inline; twenty each way upload.
         for (count, uploads) in [(1, false), (20, true)] {
-            let proven = crate::settlement_input::tests::proven_trivial_transaction(count).await;
+            let proven = crate::conversion::tests::proven_trivial_transaction(count).await;
             let mut unproven = proven.clone();
             unproven.aggregation.as_mut().unwrap().proof = vec![];
 

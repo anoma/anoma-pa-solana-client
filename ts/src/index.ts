@@ -17,8 +17,15 @@ export {
 export {
   protocolAdapter,
   ProtocolAdapterInstance,
+  type Action,
+  type AppData,
+  type DeletionCriterion,
   type DeniedLogicRef,
+  type Delta,
+  type ExpirableBlob,
+  type ResourceInstance,
   type SettlementAccounts,
+  type Transaction,
 } from "./contract.js";
 export * from "./error.js";
 export * from "./confirmation.js";

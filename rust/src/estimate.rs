@@ -30,13 +30,13 @@ use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_error::TransactionError;
 
 use crate::constants::{MOCK_SELECTOR, SETTLE_COMPUTE_UNIT_LIMIT, TXDATA_EXPIRY_SLOTS_DEFAULT};
+use crate::conversion::{mock_seal, placeholder_transaction};
 use crate::pda::{
     derive_pa_state_pda, derive_program_data_address, derive_root_marker_pda, derive_tx_data_pda,
 };
 use crate::settlement::{
     plan_settlement, PlanError, PlannedTransaction, SettlementPlan, SETTLE_TRANSACTION_CONFIG,
 };
-use crate::settlement_input::{mock_seal, placeholder_settlement_input};
 use crate::submission::{
     decode_account, decode_adapter_state, decode_verifier_entry, settlement_failure, Failure,
     Submission, SubmissionError,
@@ -185,7 +185,7 @@ fn existing_accounts(
     plan.upload
         .iter()
         .flat_map(|upload| upload.filling())
-        .chain([&plan.settle])
+        .chain([&plan.execute])
         .flat_map(|planned| &planned.instructions)
         .flat_map(|ix| {
             std::iter::once(ix.program_id).chain(ix.accounts.iter().map(|meta| meta.pubkey))
@@ -370,17 +370,17 @@ impl Submission {
         let payer = self.payer;
         let upload = derive_tx_data_pda(&pa_program, &payer, ESTIMATE_UPLOAD_ID).0;
         let (state_address, _) = derive_pa_state_pda(&pa_program);
-        let input = |selector| placeholder_settlement_input(self.transaction.clone(), selector);
+        let selector = self.adapter.verifier.selector;
+        let placeholder = placeholder_transaction(&self.transaction, selector)?;
 
         // The read's keys depend on what it reads: the build's verifier entry
         // names the verifier program, and each program names its program
         // data. Read until one read holds every account that the settlement,
         // planned from that read, names.
-        let selector = self.adapter.verifier.selector;
         let entry = self.adapter.verifier.entry();
         let first = plan_settlement(
             self.request_with(
-                &input(selector)?,
+                &placeholder,
                 &self.adapter.state,
                 self.adapter.verifier_program,
             ),
@@ -402,7 +402,7 @@ impl Submission {
                 |data| bincode::deserialize(data),
             )?;
             let plan = plan_settlement(
-                self.request_with(&input(selector)?, &state, verifier_program),
+                self.request_with(&placeholder, &state, verifier_program),
                 ESTIMATE_UPLOAD_ID,
                 clock.slot + TXDATA_EXPIRY_SLOTS_DEFAULT,
             )?;
@@ -471,14 +471,14 @@ fn run(
     // measurement ran under the settlement's own limit, so it fits that.
     let held_back = verification.saturating_sub(ACCEPTING_VERIFIER_UNITS);
     let settle = PlannedTransaction {
-        instructions: plan.settle.instructions.clone(),
+        instructions: plan.execute.instructions.clone(),
         config: TransactionConfig {
             compute_unit_limit: Some(
                 SETTLE_COMPUTE_UNIT_LIMIT
                     - u32::try_from(held_back)
                         .expect("the measurement ran under the settlement's compute limit"),
             ),
-            ..plan.settle.config
+            ..plan.execute.config
         },
     };
     match svm.send_transaction(unsigned(&settle, payer, &svm)?) {
