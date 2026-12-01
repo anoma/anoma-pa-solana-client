@@ -7,11 +7,11 @@ description = "Client bindings for the Solana Anoma Protocol Adapter"
 repository.workspace = true
 readme = "../README.md"
 # The tests that check the crate against the repository's files outside it
-# (`fixtures/`, `PA_TAG.txt`): the published crate does not carry those.
+# (`fixtures/`, `PA_COMMIT.txt`): the published crate does not carry those.
 exclude = [
   "tests/events_fixture.rs",
   "tests/instructions_fixture.rs",
-  "tests/idl_at_tag.rs",
+  "tests/idl_at_commit.rs",
   "tests/estimate_deployed.rs",
 ]
 

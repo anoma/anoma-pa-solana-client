@@ -1,6 +1,6 @@
 //! Settle one adapter fixture on a cluster through this crate's builders.
 //!
-//! This is the pairing check behind `PA_TAG.txt`: the instruction layout,
+//! This is the pairing check behind `PA_COMMIT.txt`: the instruction layout,
 //! PDA derivations, state decoder, Merkle replay and event decoders of the
 //! client crate are exercised against a live adapter, end to end. Usage:
 //!

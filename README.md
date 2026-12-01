@@ -4,7 +4,7 @@ Releases: [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md). The Rust crate `anoma-
 
 Client bindings for the Solana Protocol Adapter. One source of truth for instruction builders, account decoders, PDA helpers, event decoders, and constants — released as a Rust crate and a TypeScript/npm package from this repository. The SPL token forwarder's bindings are in [anoma/anomapay-spl-token-forwarder](https://github.com/anoma/anomapay-spl-token-forwarder) (`crates/client` and `ts/`).
 
-**Status:** paired with the V2 protocol adapter release in `PA_TAG.txt` (program `2gH5DnTwDLLFk3oYxnbrceSFdTMtvaxQz29x5W8Etmpx`). The Rust crate's adapter bindings are generated from its IDL by Anchor's `declare_program!`. See [REQUIREMENTS.md](REQUIREMENTS.md) for the intended surface.
+**Status:** paired with the V2 protocol adapter commit in `PA_COMMIT.txt` (program `2gH5DnTwDLLFk3oYxnbrceSFdTMtvaxQz29x5W8Etmpx`). The Rust crate's adapter bindings are generated from its IDL by Anchor's `declare_program!`. See [REQUIREMENTS.md](REQUIREMENTS.md) for the intended surface.
 
 ## Layout
 
@@ -14,8 +14,8 @@ Client bindings for the Solana Protocol Adapter. One source of truth for instruc
 | `rust/` | Rust crate (`Cargo.toml`, `src/`). Cargo target. |
 | `tools/settle-fixture/` | Pairing check: settles one adapter fixture on a cluster through the crate's builders, then verifies the replayed root and decodes the settlement's events. |
 | `ts/` | TypeScript / npm package (`package.json`, `src/`). npm target. Built on `@anchor-lang/core` 2 and its `@solana/kit` types: addresses are `Address`, instructions kit's `Instruction`, the RPC kit's `Rpc`, integers `bigint`; PDA derivations and the instruction builders are async, as kit's `getProgramDerivedAddress` is; an instance derives the addresses that depend only on its program id once. `npm test` runs its unit tests; `npm run test:deployed` reads the recorded staging adapter over `HELIUS_DEVNET_URL`. |
-| `rust/idls/` | Anchor IDL files of the adapter repo's programs, the adapter's as committed at the paired tag. `declare_program!` generates the Rust bindings from it. |
-| `PA_TAG.txt` | The `solana-protocol-adapter` tag this release pairs with. Updated per release. |
+| `rust/idls/` | Anchor IDL files of the adapter repo's programs, the adapter's as committed at the paired commit. `declare_program!` generates the Rust bindings from it. |
+| `PA_COMMIT.txt` | The `solana-protocol-adapter` commit this release pairs with. Updated per release. |
 
 ## Integrators
 
@@ -53,4 +53,4 @@ Every step is a v1 transaction (SIMD-0385: up to 4,096 bytes, its compute budget
 
 ## Release coupling
 
-This package is paired with a specific `solana-protocol-adapter` release (its tag recorded in `PA_TAG.txt`; a test checks that `rust/idls/protocol_adapter.json` is the IDL committed at that tag). A PA release that changes the wire-level contracts in `REQUIREMENTS.md` §3 triggers a new release here, against the new PA tag. The Rust crate and TS package release together with matching SemVer versions.
+This package is paired with a specific `solana-protocol-adapter` commit (recorded in `PA_COMMIT.txt`; a test checks that `rust/idls/protocol_adapter.json` is the IDL in that commit). A PA change to the wire-level contracts in `REQUIREMENTS.md` §3 triggers a new release here, paired with the adapter pull request's head commit, which the adapter's merge commit keeps in its history; the adapter merges once, after this release. The Rust crate and TS package release together with matching SemVer versions.
