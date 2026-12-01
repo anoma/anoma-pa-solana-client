@@ -1,6 +1,6 @@
 # IDL files
 
-Anchor IDL files of the `solana-protocol-adapter` programs. `protocol_adapter.json` and `verifier_router.json` are the files committed at the adapter tag recorded in `PA_TAG.txt` (`solana-pa-prototype/idl/protocol_adapter.json`, `solana-pa-prototype/idls/verifier_router.json`), byte for byte; the `idl_at_tag` test checks it. Anchor's `declare_program!` reads IDLs from this directory, an `idls/` directory beside the crate's manifest, so the crate builds wherever it is fetched.
+Anchor IDL files of the `solana-protocol-adapter` programs. `protocol_adapter.json` and `verifier_router.json` are the files in the adapter commit recorded in `PA_COMMIT.txt` (`solana-pa-prototype/idl/protocol_adapter.json`, `solana-pa-prototype/idls/verifier_router.json`), byte for byte; the `idl_at_commit` test checks it. Anchor's `declare_program!` reads IDLs from this directory, an `idls/` directory beside the crate's manifest, so the crate builds wherever it is fetched.
 
 Files:
 

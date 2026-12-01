@@ -117,7 +117,7 @@ Each builder takes typed inputs and returns a fully-formed Solana `Instruction` 
 
 ### 3.12 IDL files
 
-- `rust/idls/protocol_adapter.json` — Anchor IDL for the PA program at this version, and `rust/idls/verifier_router.json`, the verifier router's: the files committed at the adapter tag in `PA_TAG.txt`, byte for byte, which a test checks. `declare_program!` reads them from the `idls/` directory beside the crate's manifest.
+- `rust/idls/protocol_adapter.json` — Anchor IDL for the PA program at this version, and `rust/idls/verifier_router.json`, the verifier router's: the files in the adapter commit in `PA_COMMIT.txt`, byte for byte, which a test checks. `declare_program!` reads them from the `idls/` directory beside the crate's manifest.
 - Copied from the PA repo on every release. The integrator's indexer (Elixir or any other non-Rust/TS consumer) reads it directly.
 - The TS package's `copy-data` script copies `protocol_adapter.json` and `rust/deployments.json` into `ts/src/data/` (git-ignored) on `npm install`, `npm pack` and before every build, type check and test, so the package ships, and its tests read, the files the Rust crate is built from.
 
@@ -139,7 +139,7 @@ Each builder takes typed inputs and returns a fully-formed Solana `Instruction` 
 
 ### 4.2 Source-of-truth coupling to the PA
 
-- This package is paired with a specific PA release. Its tag is recorded in `PA_TAG.txt`, and the adapter IDL is the one committed at that tag.
+- This package is paired with a specific PA commit. It is recorded in `PA_COMMIT.txt`, and the adapter IDL is the one in that commit.
 - A PA security or feature release that changes anything in §3 triggers a new release of this package against the new PA commit.
 - The package does not "track main" of the PA — releases are explicit, tagged, and reviewed.
 
@@ -176,9 +176,9 @@ The following are **not** in this package, regardless of how convenient they mig
 
 ## 6. Release process
 
-1. **Trigger.** A PA release (new tag in `solana-protocol-adapter`) that changes any item in §3.
-2. **Pin update.** Update this repo's `PA_TAG.txt` to the new tag.
-3. **Regenerate.** Copy the adapter's IDL at that tag to `rust/idls/protocol_adapter.json`; `declare_program!` regenerates the Rust bindings from it. Hand-written items are reviewed against the new PA source.
+1. **Trigger.** A PA pull request that changes any item in §3.
+2. **Pin update.** Update this repo's `PA_COMMIT.txt` to that pull request's head commit. The adapter merges it with a merge commit, after this release, so the commit stays in its history.
+3. **Regenerate.** Copy the adapter's IDL at that commit to `rust/idls/protocol_adapter.json`; `declare_program!` regenerates the Rust bindings from it. Hand-written items are reviewed against the new PA source.
 4. **Test.** Full CI pass: unit, round-trip, and integration tests against the new PA commit.
 5. **Tag.** Cut a SemVer release; major bump for wire-incompatible changes.
 6. **Notify integrators.** Backend, frontend, and indexer maintainers receive a release notification with the changelog and a summary of which fields/values changed.

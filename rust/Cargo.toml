@@ -7,11 +7,11 @@ description = "Client bindings for the Solana Anoma Protocol Adapter"
 repository.workspace = true
 readme = "../README.md"
 # The tests that check the crate against the repository's files outside it
-# (`fixtures/`, `PA_TAG.txt`): the published crate does not carry those.
+# (`fixtures/`, `PA_COMMIT.txt`): the published crate does not carry those.
 exclude = [
   "tests/events_fixture.rs",
   "tests/instructions_fixture.rs",
-  "tests/idl_at_tag.rs",
+  "tests/idl_at_commit.rs",
   "tests/estimate_deployed.rs",
 ]
 
@@ -45,7 +45,7 @@ solana-cluster-type = { version = "3", optional = true }
 
 # The conversion (`arm` feature): a proven ARM transaction in the form the
 # adapter executes. Without the prover: no `prove` feature.
-anoma-rm-risc0 = { version = "2.0.0-rc.9", default-features = false, features = ["transaction"], optional = true }
+anoma-rm-risc0 = { version = "2.0.0", default-features = false, features = ["transaction"], optional = true }
 risc0-zkvm = { version = "3.1.0", default-features = false, optional = true }
 
 # Submission (`rpc` feature): the adapter's state and the forwarders' accounts
