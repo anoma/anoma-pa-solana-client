@@ -41,6 +41,8 @@ pub enum SubmissionError {
     Accounts(AccountsError),
     /// The transaction has no form the adapter executes (`conversion`).
     Conversion(ConversionError),
+    /// An external payload of the transaction is no external call.
+    ExternalCall(String),
     /// The settlement cannot be planned.
     Plan(PlanError),
     /// The estimate's read names more accounts than one RPC read returns
@@ -78,6 +80,7 @@ impl fmt::Display for SubmissionError {
             Self::Decode { what, error } => write!(f, "{what} does not decode: {error}"),
             Self::Accounts(e) => write!(f, "the external calls' accounts: {e}"),
             Self::Conversion(e) => write!(f, "the transaction: {e}"),
+            Self::ExternalCall(e) => write!(f, "an external payload is no external call: {e}"),
             Self::Plan(e) => write!(f, "the settlement cannot be planned: {e}"),
             #[cfg(feature = "estimate")]
             Self::TooManyAccounts { accounts } => write!(
@@ -257,7 +260,7 @@ pub struct Submission {
     pub(crate) adapter: DeployedAdapter,
     pub(crate) payer: Pubkey,
     pub(crate) transaction: Transaction,
-    resources: SettledResources,
+    pub(crate) placeholder: types::Transaction,
     accounts: CallAccounts,
 }
 
@@ -273,17 +276,18 @@ impl Submission {
         payer: Pubkey,
         transaction: Transaction,
     ) -> Result<Self, SubmissionError> {
-        // The resources and the calls are the proof's statement, which a
-        // placeholder proof leaves as it is.
-        let statement = placeholder_transaction(&transaction, adapter.verifier.selector)?;
-        let resources = settled_resources(&statement);
-        let calls = external_calls(&statement)?;
+        // The transaction with a placeholder of its proof's length: the
+        // proof's statement, what an estimate or a count of the settlement's
+        // transactions plans.
+        let placeholder = placeholder_transaction(&transaction, adapter.verifier.selector)?;
+        let calls = external_calls(&placeholder)
+            .map_err(|e| SubmissionError::ExternalCall(e.to_string()))?;
         let accounts = forwarders.accounts(rpc, &calls).await?;
         Ok(Self {
             adapter,
             payer,
             transaction,
-            resources,
+            placeholder,
             accounts,
         })
     }
@@ -294,8 +298,8 @@ impl Submission {
     }
 
     /// The resources the settlement consumes and creates.
-    pub fn resources(&self) -> &SettledResources {
-        &self.resources
+    pub fn resources(&self) -> SettledResources {
+        settled_resources(&self.placeholder)
     }
 
     fn request<'a>(&'a self, transaction: &'a types::Transaction) -> SettlementRequest<'a> {
@@ -333,7 +337,7 @@ impl Submission {
         upload_id: u64,
         expires_slot: u64,
     ) -> Result<SettlementPlan, SubmissionError> {
-        let transaction = types::Transaction::try_from(self.transaction.clone())?;
+        let transaction = types::Transaction::try_from(&self.transaction)?;
         Ok(plan_settlement(
             self.request(&transaction),
             upload_id,
@@ -349,9 +353,7 @@ impl Submission {
         // the upload id and expiry slot are fixed-width, so any proof of that
         // length and any upload give them, as any blockhash gives a message's
         // size.
-        let placeholder =
-            placeholder_transaction(&self.transaction, self.adapter.verifier.selector)?;
-        Ok(plan_settlement(self.request(&placeholder), 0, 0)?.transaction_count())
+        Ok(plan_settlement(self.request(&self.placeholder), 0, 0)?.transaction_count())
     }
 }
 

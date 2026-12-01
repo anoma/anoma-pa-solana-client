@@ -716,12 +716,7 @@ mod tests {
         let pa = key(9);
         let adapter = ProtocolAdapterInstance::new(pa, &rpc);
         assert_eq!(adapter.address(), pa);
-        let transaction = Transaction {
-            actions: vec![],
-            delta_proof: vec![1; 65],
-            aggregation_proof: vec![2; 260],
-            kind_tree_root: [3; 32],
-        };
+        let transaction = crate::settlement::tests::transaction(&[], &[], 65);
         let settlement = SettlementAccounts {
             new_root_marker: None,
             verifier_router_program: key(11),
@@ -872,7 +867,7 @@ mod tests {
     /// `initialize` on (pa-evm's initializer adds it to the root set; the
     /// adapter accepts it with no marker), so answering needs no account.
     /// Nothing listens on port 1: any other root's read fails with
-    /// `RpcTransportError`.
+    /// `TransportError`.
     #[tokio::test]
     async fn the_initial_root_is_historical_without_a_marker() {
         let rpc = RpcClient::new("http://127.0.0.1:1".to_string());

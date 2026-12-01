@@ -30,7 +30,7 @@ use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_error::TransactionError;
 
 use crate::constants::{MOCK_SELECTOR, SETTLE_COMPUTE_UNIT_LIMIT, TXDATA_EXPIRY_SLOTS_DEFAULT};
-use crate::conversion::{mock_seal, placeholder_transaction};
+use crate::conversion::mock_seal;
 use crate::pda::{
     derive_pa_state_pda, derive_program_data_address, derive_root_marker_pda, derive_tx_data_pda,
 };
@@ -371,7 +371,7 @@ impl Submission {
         let upload = derive_tx_data_pda(&pa_program, &payer, ESTIMATE_UPLOAD_ID).0;
         let (state_address, _) = derive_pa_state_pda(&pa_program);
         let selector = self.adapter.verifier.selector;
-        let placeholder = placeholder_transaction(&self.transaction, selector)?;
+        let placeholder = &self.placeholder;
 
         // The read's keys depend on what it reads: the build's verifier entry
         // names the verifier program, and each program names its program
@@ -380,7 +380,7 @@ impl Submission {
         let entry = self.adapter.verifier.entry();
         let first = plan_settlement(
             self.request_with(
-                &placeholder,
+                placeholder,
                 &self.adapter.state,
                 self.adapter.verifier_program,
             ),
@@ -402,7 +402,7 @@ impl Submission {
                 |data| bincode::deserialize(data),
             )?;
             let plan = plan_settlement(
-                self.request_with(&placeholder, &state, verifier_program),
+                self.request_with(placeholder, &state, verifier_program),
                 ESTIMATE_UPLOAD_ID,
                 clock.slot + TXDATA_EXPIRY_SLOTS_DEFAULT,
             )?;

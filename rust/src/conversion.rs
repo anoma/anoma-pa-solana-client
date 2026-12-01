@@ -9,7 +9,7 @@ use std::fmt;
 use anoma_rm_risc0::aggregation_instance::{ActionAggregated, AggregationResourceInstance};
 use anoma_rm_risc0::logic_instance::{AppData, ExpirableBlob};
 use anoma_rm_risc0::proving_system::encode_seal;
-use anoma_rm_risc0::transaction::{Delta as ArmDelta, Transaction};
+use anoma_rm_risc0::transaction::{Aggregation, Delta as ArmDelta, Transaction};
 use anoma_rm_risc0::utils::words_to_bytes;
 use risc0_zkvm::sha::{Digest, Digestible};
 use risc0_zkvm::InnerReceipt;
@@ -115,16 +115,11 @@ impl From<&ActionAggregated> for types::Action {
 /// The transaction the adapter executes: its aggregation proof re-encoded as
 /// the router seal (selector ‖ Groth16 a, b, c), its delta proof's
 /// `r ‖ s ‖ v` bytes.
-impl TryFrom<Transaction> for types::Transaction {
+impl TryFrom<&Transaction> for types::Transaction {
     type Error = ConversionError;
 
-    fn try_from(tx: Transaction) -> Result<Self, ConversionError> {
-        let aggregation = tx
-            .aggregation
-            .as_ref()
-            .ok_or(ConversionError::NoAggregation)?;
-        let proof = router_seal(&aggregation.proof)?;
-        with_aggregation_proof(&tx, proof)
+    fn try_from(tx: &Transaction) -> Result<Self, ConversionError> {
+        with_aggregation_proof(tx, |aggregation| router_seal(&aggregation.proof))
     }
 }
 
@@ -137,27 +132,31 @@ pub fn placeholder_transaction(
     tx: &Transaction,
     selector: [u8; 4],
 ) -> Result<types::Transaction, ConversionError> {
-    let mut seal = selector.to_vec();
-    seal.resize(ROUTER_SEAL_LEN, 0);
-    with_aggregation_proof(tx, seal)
+    with_aggregation_proof(tx, |_| {
+        let mut seal = selector.to_vec();
+        seal.resize(ROUTER_SEAL_LEN, 0);
+        Ok(seal)
+    })
 }
 
+/// `tx` in the adapter's types, its aggregation proof `aggregation_proof` of
+/// its aggregation.
 fn with_aggregation_proof(
     tx: &Transaction,
-    aggregation_proof: Vec<u8>,
+    aggregation_proof: impl FnOnce(&Aggregation) -> Result<Vec<u8>, ConversionError>,
 ) -> Result<types::Transaction, ConversionError> {
+    let aggregation = tx
+        .aggregation
+        .as_ref()
+        .ok_or(ConversionError::NoAggregation)?;
     let ArmDelta::Proof(delta_proof) = &tx.delta_proof else {
         return Err(ConversionError::DeltaWitness);
     };
-    let instance = &tx
-        .aggregation
-        .as_ref()
-        .ok_or(ConversionError::NoAggregation)?
-        .instance;
+    let instance = &aggregation.instance;
     Ok(types::Transaction {
         actions: instance.actions.iter().map(Into::into).collect(),
         delta_proof: delta_proof.to_bytes().to_vec(),
-        aggregation_proof,
+        aggregation_proof: aggregation_proof(aggregation)?,
         kind_tree_root: instance.kind_tree_root.into(),
     })
 }
@@ -209,8 +208,9 @@ pub(crate) mod tests {
     use anoma_pa_testkit::witness::ActionWitnesses;
     use anoma_rm_risc0::constants::BATCH_AGGREGATION_VK;
     use anoma_rm_risc0::delta_proof::DeltaWitness;
+    use anoma_rm_risc0::resource::ResourceWitness;
     use risc0_zkvm::sha::Sha256;
-    use risc0_zkvm::{FakeReceipt, MaybePruned, ReceiptClaim};
+    use risc0_zkvm::{FakeReceipt, Groth16Receipt, MaybePruned, ReceiptClaim};
 
     /// A resource of a trivial action: consumed, with its seed, or created.
     #[derive(Clone, Copy)]
@@ -265,60 +265,60 @@ pub(crate) mod tests {
     }
 
     fn converted(tx: Transaction) -> types::Transaction {
-        types::Transaction::try_from(tx).expect("the transaction converts")
+        types::Transaction::try_from(&tx).expect("the transaction converts")
     }
 
     #[tokio::test]
-    async fn the_actions_are_the_instances_in_pa_evms_types_in_list_order() {
+    async fn the_settled_resources_are_each_actions_nullifiers_and_commitments_in_list_order() {
         use Trivial::{Consumed, Created};
-        let tx = proven(&[
+        let actions = [
             trivial_action(&[Consumed(1), Created]),
             trivial_action(&[Created, Consumed(4), Created, Consumed(6)]),
-        ])
-        .await;
-        let instance = tx.aggregation.as_ref().unwrap().instance.clone();
-        let ArmDelta::Proof(delta_proof) = &tx.delta_proof else {
-            panic!("a proven transaction carries the delta proof");
+        ];
+        let witnesses = || {
+            actions
+                .iter()
+                .flat_map(|a| &a.compliance_witness.resource_witnesses)
         };
-        let delta_proof = delta_proof.to_bytes().to_vec();
-        let typed = converted(tx);
-        println!("{typed:?}");
+        let nullifiers: Vec<[u8; 32]> = witnesses()
+            .filter_map(|w| match w {
+                ResourceWitness::Consumed(c) => {
+                    Some(c.resource.nullifier(&c.nf_key).unwrap().into())
+                }
+                ResourceWitness::Created(_) => None,
+            })
+            .collect();
+        let created: Vec<[u8; 32]> = witnesses()
+            .filter_map(|w| match w {
+                ResourceWitness::Created(r) => Some(r.commitment().into()),
+                ResourceWitness::Consumed(_) => None,
+            })
+            .collect();
+        let ephemeral_roots: Vec<[u8; 32]> = actions
+            .iter()
+            .flat_map(|a| {
+                let consumed = a
+                    .compliance_witness
+                    .resource_witnesses
+                    .iter()
+                    .filter(|w| matches!(w, ResourceWitness::Consumed(_)));
+                consumed.map(|_| a.compliance_witness.ephemeral_root.into())
+            })
+            .collect();
+
+        let resources = crate::settlement::settled_resources(&converted(proven(&actions).await));
         assert_eq!(
-            typed.kind_tree_root,
-            <[u8; 32]>::from(instance.kind_tree_root)
+            resources.nullifiers, nullifiers,
+            "the consumed resources' nullifiers in list order"
         );
         assert_eq!(
-            typed.delta_proof, delta_proof,
-            "the delta proof's r ‖ s ‖ v"
+            resources.consumed_roots, ephemeral_roots,
+            "each consumed resource's root"
         );
-        assert_eq!(typed.actions.len(), instance.actions.len());
-        for (action, aggregated) in typed.actions.iter().zip(&instance.actions) {
-            assert_eq!(
-                action.action_tree_root,
-                <[u8; 32]>::from(aggregated.action_tree_root)
-            );
-            let mut x = action.unit_delta.x.0;
-            x.reverse();
-            assert_eq!(
-                x,
-                words_to_bytes(&aggregated.delta_x),
-                "the x coordinate is the big-endian integer of the words' bytes"
-            );
-            for (resource, aggregated) in
-                action.resources.iter().zip(&aggregated.resource_instances)
-            {
-                assert_eq!(resource.consumed, aggregated.is_consumed());
-                assert_eq!(resource.tag, <[u8; 32]>::from(aggregated.tag()));
-                assert_eq!(resource.logic_ref, <[u8; 32]>::from(aggregated.logic_ref()));
-                assert_eq!(
-                    resource.commitment_tree_root,
-                    aggregated
-                        .commitment_tree_root()
-                        .map_or([0; 32], Into::into),
-                    "a created resource's root is zero"
-                );
-            }
-        }
+        assert_eq!(
+            resources.created, created,
+            "the created resources' commitments in list order"
+        );
     }
 
     #[tokio::test]
@@ -327,13 +327,13 @@ pub(crate) mod tests {
         let mut no_aggregation = tx.clone();
         no_aggregation.aggregation = None;
         assert_eq!(
-            types::Transaction::try_from(no_aggregation).map(|_| ()),
+            types::Transaction::try_from(&no_aggregation).map(|_| ()),
             Err(ConversionError::NoAggregation)
         );
         let mut witness = tx;
         witness.delta_proof = ArmDelta::Witness(DeltaWitness::from_bytes(&[1; 32]).unwrap());
         assert_eq!(
-            types::Transaction::try_from(witness).map(|_| ()),
+            types::Transaction::try_from(&witness).map(|_| ()),
             Err(ConversionError::DeltaWitness)
         );
     }
@@ -396,5 +396,46 @@ pub(crate) mod tests {
             expected_mock_seal(digest)
         );
         assert_eq!(digest, claim_of(&tx));
+    }
+
+    #[tokio::test]
+    async fn a_groth16_receipt_becomes_its_selector_and_seal() {
+        let mut tx = proven_trivial_transaction(1).await;
+        let groth16_seal: Vec<u8> = (0..=255).collect();
+        let parameters = Digest::new([0x73c4_57ba, 1, 2, 3, 4, 5, 6, 7]);
+        tx.aggregation.as_mut().unwrap().proof =
+            bincode::serialize(&InnerReceipt::Groth16(Groth16Receipt::new(
+                groth16_seal.clone(),
+                MaybePruned::Pruned(Digest::default()),
+                parameters,
+            )))
+            .unwrap();
+        let mut expected = parameters.as_bytes()[..4].to_vec();
+        expected.extend(groth16_seal);
+        assert_eq!(converted(tx).aggregation_proof, expected);
+    }
+
+    #[tokio::test]
+    async fn a_groth16_seal_is_as_long_as_the_mock_and_the_placeholder_seal() {
+        let mock = proven_trivial_transaction(1).await;
+        let mut groth16 = mock.clone();
+        groth16.aggregation.as_mut().unwrap().proof =
+            bincode::serialize(&InnerReceipt::Groth16(Groth16Receipt::new(
+                vec![7; 256],
+                MaybePruned::Pruned(Digest::default()),
+                Digest::new([0x73c4_57ba, 1, 2, 3, 4, 5, 6, 7]),
+            )))
+            .unwrap();
+        let placeholder = placeholder_transaction(&mock, [0x73, 0xc4, 0x57, 0xba]).unwrap();
+        let lengths = [
+            converted(mock).aggregation_proof.len(),
+            converted(groth16).aggregation_proof.len(),
+            placeholder.aggregation_proof.len(),
+        ];
+        println!("mock, Groth16, placeholder seal lengths: {lengths:?}");
+        assert!(
+            lengths.iter().all(|len| *len == lengths[0]),
+            "an unproven transaction's estimate has the proven one's length: {lengths:?}"
+        );
     }
 }

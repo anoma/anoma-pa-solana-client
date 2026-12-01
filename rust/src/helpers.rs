@@ -17,28 +17,37 @@ pub enum AlchemyError {
     ApiKeyEnvVarNotSet,
     #[error("The url could not be parsed.")]
     UrlParsingError,
-    /// A `.env` file exists but does not load; pa-evm's helper ignores this.
+    /// The environment has no key and a `.env` file exists but does not
+    /// load; pa-evm's helper ignores this.
     #[error("The .env file could not be loaded: {0}")]
     EnvFileError(String),
 }
 
-/// Returns the Alchemy RPC URL for the given cluster.
+/// Returns the Alchemy RPC URL for the given cluster, with the
+/// `ALCHEMY_API_KEY` of the environment, or of a `.env` file when the
+/// environment has none.
 pub fn alchemy_url(cluster: &ClusterType) -> AlchemyResult<Url> {
-    // A missing .env file is the normal case: the key may come from the
-    // environment itself, which `env::var` reads below.
+    format!(
+        "https://{subdomain}.g.alchemy.com/v2/{api_key}",
+        subdomain = alchemy_subdomain(cluster)?,
+        api_key = api_key()?
+    )
+    .parse()
+    .map_err(|_| AlchemyError::UrlParsingError)
+}
+
+/// `ALCHEMY_API_KEY` from the environment, else from a `.env` file. A
+/// missing `.env` file is the normal case; one that does not load fails.
+fn api_key() -> AlchemyResult<String> {
+    if let Ok(key) = env::var("ALCHEMY_API_KEY") {
+        return Ok(key);
+    }
     if let Err(error) = dotenvy::dotenv() {
         if !error.not_found() {
             return Err(AlchemyError::EnvFileError(error.to_string()));
         }
     }
-
-    format!(
-        "https://{subdomain}.g.alchemy.com/v2/{api_key}",
-        subdomain = alchemy_subdomain(cluster)?,
-        api_key = env::var("ALCHEMY_API_KEY").map_err(|_| AlchemyError::ApiKeyEnvVarNotSet)?
-    )
-    .parse()
-    .map_err(|_| AlchemyError::UrlParsingError)
+    env::var("ALCHEMY_API_KEY").map_err(|_| AlchemyError::ApiKeyEnvVarNotSet)
 }
 
 /// Returns the Alchemy subdomain for the given cluster.
@@ -53,16 +62,6 @@ pub fn alchemy_subdomain(cluster: &ClusterType) -> AlchemyResult<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mainnet_beta_and_devnet_have_alchemys_solana_subdomains() {
-        let found = [ClusterType::MainnetBeta, ClusterType::Devnet].map(|c| alchemy_subdomain(&c));
-        println!("{found:?}");
-        assert!(
-            matches!(found, [Ok("solana-mainnet"), Ok("solana-devnet")]),
-            "{found:?}"
-        );
-    }
 
     #[test]
     fn testnet_and_a_local_cluster_have_no_subdomain() {

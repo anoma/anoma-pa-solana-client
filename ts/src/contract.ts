@@ -42,14 +42,18 @@ import {
   type AdapterVerifier,
 } from "./pda.js";
 
-/** The RPC's answer `response` to a read, a failed request thrown as `TransportError`. */
-async function answered<T>(what: string, response: Promise<T>): Promise<T> {
+/** The RPC's answer `response`, a failed request thrown as `failed` makes it. */
+async function answeredOr<T>(response: Promise<T>, failed: (error: unknown) => Error): Promise<T> {
   try {
     return await response;
   } catch (error) {
-    throw new ContractError({ kind: "TransportError", what, error: String(error) }, { cause: error });
+    throw failed(error);
   }
 }
+
+/** The RPC's answer `response` to a read, a failed request thrown as `TransportError`. */
+const answered = <T>(what: string, response: Promise<T>): Promise<T> =>
+  answeredOr(response, (error) => new ContractError({ kind: "TransportError", what, error: String(error) }, { cause: error }));
 
 /** The adapter `environment` records on the cluster whose genesis hash is `genesisHash`. */
 export function recordedAddress(environment: Environment, genesisHash: string): Address {
@@ -65,12 +69,10 @@ export async function protocolAdapter(
   rpc: Rpc<SolanaRpcApiMainnet>,
   environment: Environment,
 ): Promise<ProtocolAdapterInstance> {
-  let genesisHash: string;
-  try {
-    genesisHash = await rpc.getGenesisHash().send();
-  } catch (error) {
-    throw new BindingsError({ kind: "RpcTransportError", error: String(error) }, { cause: error });
-  }
+  const genesisHash = await answeredOr(
+    rpc.getGenesisHash().send(),
+    (error) => new BindingsError({ kind: "RpcTransportError", error: String(error) }, { cause: error }),
+  );
   return new ProtocolAdapterInstance(recordedAddress(environment, genesisHash), rpc);
 }
 

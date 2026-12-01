@@ -4,8 +4,6 @@
 
 use std::collections::BTreeSet;
 
-use anchor::AnchorSerialize;
-
 use solana_instruction::{AccountMeta, Instruction};
 use solana_message::v1::{self, TransactionConfig};
 use solana_message::{CompileError, Hash};
@@ -164,8 +162,6 @@ pub enum PlanError {
     /// Its settlement transaction is larger than a transaction, even with the
     /// transaction it executes uploaded.
     TooLarge { bytes: usize },
-    /// An external payload of the transaction is no external call.
-    ExternalCall(String),
 }
 
 impl core::fmt::Display for PlanError {
@@ -183,7 +179,6 @@ impl core::fmt::Display for PlanError {
                 "the settlement transaction takes {bytes} bytes with its input uploaded; a transaction takes at most {}",
                 v1::MAX_TRANSACTION_SIZE
             ),
-            PlanError::ExternalCall(e) => write!(f, "an external payload is no external call: {e}"),
         }
     }
 }
@@ -217,11 +212,7 @@ struct Settling<'a> {
 
 /// The Borsh encoding of `transaction`, what an upload holds.
 pub fn encoded(transaction: &Transaction) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    transaction
-        .serialize(&mut bytes)
-        .expect("a transaction encodes into memory");
-    bytes
+    anchor::prelude::borsh::to_vec(transaction).expect("a transaction encodes into memory")
 }
 
 /// The resources of `transaction`, in its actions' order, each action's in
@@ -262,13 +253,12 @@ pub fn settled_resources(transaction: &Transaction) -> SettledResources {
 /// order the action lists its resources, each resource's in the order its
 /// external payload lists them. The proof commits each call; the accounts
 /// of its CPI segment are the submitter's to supply.
-pub fn external_calls(transaction: &Transaction) -> Result<Vec<SolanaExternalCall>, PlanError> {
+pub fn external_calls(
+    transaction: &Transaction,
+) -> Result<Vec<SolanaExternalCall>, Box<bincode::ErrorKind>> {
     resources(transaction)
         .flat_map(|resource| &resource.app_data.external_payload)
-        .map(|payload| {
-            SolanaExternalCall::decode(&payload.blob)
-                .map_err(|e| PlanError::ExternalCall(e.to_string()))
-        })
+        .map(|payload| SolanaExternalCall::decode(&payload.blob))
         .collect()
 }
 
@@ -392,8 +382,14 @@ pub fn plan_settlement(
     let upload = if transaction_size(&message) <= v1::MAX_TRANSACTION_SIZE {
         None
     } else {
-        let input = encoded(s.transaction);
-        execute.instructions.pop();
+        // `execute`'s one argument: its data after the discriminator is the
+        // transaction's encoding.
+        let input = execute
+            .instructions
+            .pop()
+            .expect("the transaction ends with execute")
+            .data
+            .split_off(8);
         execute.instructions.push(execute_from_txdata_ix(
             &s.pa_program,
             &s.payer,
@@ -504,7 +500,7 @@ pub(crate) mod tests {
     /// `(nullifier, root)` of `consumed` and creating one for each commitment
     /// of `created`, whose delta proof is `padding` bytes: its encoding grows
     /// byte for byte with it.
-    fn transaction(
+    pub(crate) fn transaction(
         consumed: &[([u8; 32], [u8; 32])],
         created: &[[u8; 32]],
         padding: usize,
@@ -520,10 +516,7 @@ pub(crate) mod tests {
             } else {
                 vec![Action {
                     resources,
-                    unit_delta: Delta {
-                        x: Default::default(),
-                        y: Default::default(),
-                    },
+                    unit_delta: Delta::default(),
                     action_tree_root: [0; 32],
                 }]
             },
@@ -904,9 +897,6 @@ pub(crate) mod tests {
         tx.actions[1].resources[0].app_data.external_payload = vec![blob(vec![0xff; 4])];
         let refused = external_calls(&tx);
         println!("{refused:?}");
-        assert!(
-            matches!(refused, Err(PlanError::ExternalCall(_))),
-            "{refused:?}"
-        );
+        assert!(refused.is_err(), "{refused:?}");
     }
 }
