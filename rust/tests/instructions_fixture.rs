@@ -1,7 +1,7 @@
 //! Cross-package fixture: `fixtures/instructions_fixture.json` holds every
 //! adapter instruction the crate's builders build for fixed inputs (the
 //! program `key(9)`, other accounts `key(n)`), with inputs larger than 1000
-//! bytes for `settle`, `txdata_write` and `deny_logic_refs`. The TS package
+//! bytes for `execute`, `txdata_write` and `deny_logic_refs`. The TS package
 //! builds the same instructions and checks them against the same file
 //! (`ts/src/contract.test.ts`).
 //!
@@ -11,7 +11,11 @@
 //! cargo test -p anoma-pa-solana-client --test instructions_fixture -- --ignored regenerate
 //! ```
 
-use anoma_pa_solana_client::generated::protocol_adapter::types::DeniedLogicRef;
+use anoma_pa_solana_client::generated::protocol_adapter::types::{
+    Action, AppData, DeletionCriterion, Delta, DeniedLogicRef, ExpirableBlob, ResourceInstance,
+    Transaction,
+};
+use anoma_pa_solana_client::generated::U256LeBytes;
 use anoma_pa_solana_client::*;
 use serde_json::{json, Value};
 use solana_instruction::{AccountMeta, Instruction};
@@ -29,6 +33,49 @@ fn key(n: u8) -> Pubkey {
 /// `n` bytes, byte `i` being `i` mod 256.
 fn large(n: usize) -> Vec<u8> {
     (0..n).map(|i| i as u8).collect()
+}
+
+/// A transaction of one action consuming a resource and creating one, each
+/// field a distinct byte, the created resource's external payload a blob of
+/// `blob_len` bytes (`large`).
+fn transaction(blob_len: usize) -> Transaction {
+    let blob = |criterion, bytes: Vec<u8>| ExpirableBlob {
+        deletion_criterion: criterion,
+        blob: bytes,
+    };
+    let resource = |consumed, n: u8, root, external_payload| ResourceInstance {
+        consumed,
+        tag: [n; 32],
+        logic_ref: [n + 1; 32],
+        commitment_tree_root: root,
+        app_data: AppData {
+            resource_payload: vec![blob(DeletionCriterion::Never, vec![n; 4])],
+            discovery_payload: vec![],
+            external_payload,
+            application_payload: vec![],
+        },
+    };
+    Transaction {
+        actions: vec![Action {
+            resources: vec![
+                resource(true, 30, [32; 32], vec![]),
+                resource(
+                    false,
+                    40,
+                    [0; 32],
+                    vec![blob(DeletionCriterion::Immediately, large(blob_len))],
+                ),
+            ],
+            unit_delta: Delta {
+                x: U256LeBytes([50; 32]),
+                y: U256LeBytes([51; 32]),
+            },
+            action_tree_root: [52; 32],
+        }],
+        delta_proof: vec![53; 65],
+        aggregation_proof: vec![54; 260],
+        kind_tree_root: [55; 32],
+    }
 }
 
 fn settlement(new_root_marker: Option<Pubkey>, remaining: bool) -> SettlementAccounts {
@@ -135,20 +182,30 @@ fn instructions() -> Vec<(&'static str, Instruction)> {
             txdata_close_expired_ix(&pa, &key(3), &key(2), 7, &key(1)),
         ),
         (
-            "settle",
-            settle_ix(&pa, &key(1), b"input", settlement(Some(key(10)), true)),
+            "execute",
+            execute_ix(
+                &pa,
+                &key(1),
+                &transaction(8),
+                settlement(Some(key(10)), true),
+            ),
         ),
         (
-            "settle_no_marker",
-            settle_ix(&pa, &key(1), b"input", settlement(None, false)),
+            "execute_no_marker",
+            execute_ix(&pa, &key(1), &transaction(8), settlement(None, false)),
         ),
         (
-            "settle_large",
-            settle_ix(&pa, &key(1), &large(1500), settlement(Some(key(10)), true)),
+            "execute_large",
+            execute_ix(
+                &pa,
+                &key(1),
+                &transaction(1500),
+                settlement(Some(key(10)), true),
+            ),
         ),
         (
-            "settle_from_txdata",
-            settle_from_txdata_ix(&pa, &key(1), 7, settlement(Some(key(10)), true)),
+            "execute_from_txdata",
+            execute_from_txdata_ix(&pa, &key(1), 7, settlement(Some(key(10)), true)),
         ),
     ]
 }

@@ -1,6 +1,6 @@
 //! The transactions of one settlement: one v1 transaction carrying the
-//! settlement input when it fits, otherwise the input uploaded in chunks and
-//! settled from the upload.
+//! adapter's `execute` of the transaction when it fits, otherwise the
+//! transaction uploaded in chunks and executed from the upload.
 
 use std::collections::BTreeSet;
 
@@ -13,9 +13,11 @@ use crate::constants::{
     MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES, SETTLE_COMPUTE_UNIT_LIMIT, SETTLE_HEAP_FRAME_BYTES,
     TXDATA_CHUNK_SIZE, UPLOAD_COMPUTE_UNIT_LIMIT,
 };
+use crate::external_call::SolanaExternalCall;
 use crate::generated::protocol_adapter::accounts::PAStateAccount;
+use crate::generated::protocol_adapter::types::{ResourceInstance, Transaction};
 use crate::instructions::{
-    settle_from_txdata_ix, settle_ix, txdata_close_ix, txdata_init_ix, txdata_write_ix,
+    execute_from_txdata_ix, execute_ix, txdata_close_ix, txdata_init_ix, txdata_write_ix,
     SettlementAccounts,
 };
 use crate::merkle::{CommitmentTreeState, MerkleError, PADDING_LEAF};
@@ -87,21 +89,14 @@ pub struct SettlementRequest<'a> {
     /// Pays for the settlement (and owns the upload, when there is one), and
     /// signs every transaction.
     pub payer: Pubkey,
-    /// The settlement input (`settlement_input`, or a fixture's `tx_b64`).
-    pub input: &'a [u8],
+    /// The transaction the adapter executes (`conversion`, or a fixture's).
+    pub transaction: &'a Transaction,
     /// The adapter's state before the settlement.
     pub state: &'a PAStateAccount,
     /// The verifier the adapter build verifies with.
     pub verifier: AdapterVerifier,
     /// The verifier program the router's entry for the build's selector names.
     pub verifier_program: Pubkey,
-    /// The consumed resources' nullifiers, in the aggregation instance's order.
-    pub nullifiers: &'a [[u8; 32]],
-    /// The commitment-tree roots the consumed resources' proofs were made
-    /// against, in any order.
-    pub consumed_roots: &'a [[u8; 32]],
-    /// The commitments the settlement creates, in order.
-    pub created: &'a [[u8; 32]],
     /// The external calls' account segments and the instructions that
     /// precede the adapter's.
     pub accounts: CallAccounts,
@@ -131,13 +126,13 @@ impl Upload {
 /// One settlement's transactions.
 #[derive(Debug)]
 pub struct SettlementPlan {
-    /// The upload to fill before `settle` and close after it; `None` when
-    /// `settle` carries the input itself.
+    /// The upload to fill before `execute` and close after it; `None` when
+    /// `execute` carries the transaction itself.
     pub upload: Option<Upload>,
     /// The settlement transaction: the preceding instructions, then the
-    /// adapter's `settle` with the input, or `settle_from_txdata` of the
-    /// upload.
-    pub settle: PlannedTransaction,
+    /// adapter's `execute` of the transaction, or `execute_from_txdata` of
+    /// the upload.
+    pub execute: PlannedTransaction,
     /// The root the adapter holds after the settlement; `None` when it creates
     /// nothing and so produces no root.
     pub new_root: Option<[u8; 32]>,
@@ -165,7 +160,7 @@ pub enum PlanError {
     /// lock.
     TooManyAccounts { accounts: usize },
     /// Its settlement transaction is larger than a transaction, even with the
-    /// input uploaded.
+    /// transaction it executes uploaded.
     TooLarge { bytes: usize },
 }
 
@@ -203,16 +198,68 @@ impl From<CompileError> for PlanError {
 }
 
 /// What every transaction settling one request carries: the adapter's
-/// accounts and remaining accounts, the input, and the instructions before
-/// the adapter's.
+/// accounts and remaining accounts, the transaction it executes, and the
+/// instructions before the adapter's.
 struct Settling<'a> {
     pa_program: Pubkey,
     payer: Pubkey,
     accounts: SettlementAccounts,
     /// The root the settlement produces; `None` when it creates nothing.
     new_root: Option<[u8; 32]>,
-    input: &'a [u8],
+    transaction: &'a Transaction,
     preceding: Vec<Instruction>,
+}
+
+/// The Borsh encoding of `transaction`, what an upload holds.
+pub fn encoded(transaction: &Transaction) -> Vec<u8> {
+    anchor::prelude::borsh::to_vec(transaction).expect("a transaction encodes into memory")
+}
+
+/// The resources of `transaction`, in its actions' order, each action's in
+/// the order it lists them.
+fn resources(transaction: &Transaction) -> impl Iterator<Item = &ResourceInstance> {
+    transaction
+        .actions
+        .iter()
+        .flat_map(|action| &action.resources)
+}
+
+/// The resources a settlement consumes and creates: the consumed resources'
+/// nullifiers and the roots their proofs were made against, and the created
+/// commitments, each in the transaction's order.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SettledResources {
+    pub nullifiers: Vec<[u8; 32]>,
+    pub consumed_roots: Vec<[u8; 32]>,
+    pub created: Vec<[u8; 32]>,
+}
+
+/// The resources executing `transaction` consumes and creates.
+pub fn settled_resources(transaction: &Transaction) -> SettledResources {
+    let (consumed, created): (Vec<_>, Vec<_>) =
+        resources(transaction).partition(|resource| resource.consumed);
+    SettledResources {
+        nullifiers: consumed.iter().map(|resource| resource.tag).collect(),
+        consumed_roots: consumed
+            .iter()
+            .map(|resource| resource.commitment_tree_root)
+            .collect(),
+        created: created.iter().map(|resource| resource.tag).collect(),
+    }
+}
+
+/// The external calls the adapter runs when it executes `transaction`, in
+/// the order it runs them: for each action, its resources' calls in the
+/// order the action lists its resources, each resource's in the order its
+/// external payload lists them. The proof commits each call; the accounts
+/// of its CPI segment are the submitter's to supply.
+pub fn external_calls(
+    transaction: &Transaction,
+) -> Result<Vec<SolanaExternalCall>, Box<bincode::ErrorKind>> {
+    resources(transaction)
+        .flat_map(|resource| &resource.app_data.external_payload)
+        .map(|payload| SolanaExternalCall::decode(&payload.blob))
+        .collect()
 }
 
 /// What settling `request` carries.
@@ -226,13 +273,10 @@ fn settling(request: SettlementRequest<'_>) -> Result<Settling<'_>, PlanError> {
     let SettlementRequest {
         pa_program,
         payer,
-        input,
+        transaction,
         state,
         verifier,
         verifier_program,
-        nullifiers,
-        consumed_roots,
-        created,
         accounts:
             CallAccounts {
                 segments: call_segments,
@@ -240,12 +284,17 @@ fn settling(request: SettlementRequest<'_>) -> Result<Settling<'_>, PlanError> {
             },
     } = request;
     let (pa_state, _) = derive_pa_state_pda(&pa_program);
+    let SettledResources {
+        nullifiers,
+        consumed_roots,
+        created,
+    } = settled_resources(transaction);
 
     let new_root = if created.is_empty() {
         None
     } else {
         let mut tree = CommitmentTreeState::from(state);
-        for leaf in created {
+        for leaf in &created {
             tree.append(*leaf)?;
         }
         Some(tree.root)
@@ -259,8 +308,7 @@ fn settling(request: SettlementRequest<'_>) -> Result<Settling<'_>, PlanError> {
         .collect();
     remaining.extend(call_segments.into_iter().flatten());
     let roots: BTreeSet<[u8; 32]> = consumed_roots
-        .iter()
-        .copied()
+        .into_iter()
         .filter(|root| *root != PADDING_LEAF)
         .collect();
     remaining.extend(roots.iter().map(|root| {
@@ -283,7 +331,7 @@ fn settling(request: SettlementRequest<'_>) -> Result<Settling<'_>, PlanError> {
             remaining_accounts: remaining,
         },
         new_root,
-        input,
+        transaction,
         preceding,
     })
 }
@@ -302,15 +350,16 @@ fn within_limits(message: &v1::Message) -> Result<(), PlanError> {
     Ok(())
 }
 
-/// The transactions of one settlement: one v1 transaction with the input
-/// inline when that transaction fits `v1::MAX_TRANSACTION_SIZE`, otherwise
-/// the upload's transactions and the settlement from the upload. A settlement
-/// whose transaction names more accounts than a transaction locks, or is too
-/// large even with its input uploaded, is refused.
+/// The transactions of one settlement: one v1 transaction carrying the
+/// adapter's transaction inline when that fits `v1::MAX_TRANSACTION_SIZE`,
+/// otherwise the upload's transactions, of its Borsh encoding, and the
+/// execution from the upload. A settlement whose transaction names more
+/// accounts than a transaction locks, or is too large even with the
+/// adapter's transaction uploaded, is refused.
 ///
 /// `upload_id` tells the payer's concurrent uploads apart, and
 /// `expires_slot` is the slot after which the upload may be reclaimed; both
-/// are used only when the input is uploaded.
+/// are used only when the transaction is uploaded.
 pub fn plan_settlement(
     request: SettlementRequest<'_>,
     upload_id: u64,
@@ -318,29 +367,36 @@ pub fn plan_settlement(
 ) -> Result<SettlementPlan, PlanError> {
     let s = settling(request)?;
     let mut instructions = s.preceding;
-    instructions.push(settle_ix(
+    instructions.push(execute_ix(
         &s.pa_program,
         &s.payer,
-        s.input,
+        s.transaction,
         s.accounts.clone(),
     ));
-    let mut settle = PlannedTransaction {
+    let mut execute = PlannedTransaction {
         instructions,
         config: SETTLE_TRANSACTION_CONFIG,
     };
     // The blockhash is a fixed 32 bytes, so any one gives the size.
-    let mut message = settle.message(&s.payer, Hash::default())?;
+    let mut message = execute.message(&s.payer, Hash::default())?;
     let upload = if transaction_size(&message) <= v1::MAX_TRANSACTION_SIZE {
         None
     } else {
-        settle.instructions.pop();
-        settle.instructions.push(settle_from_txdata_ix(
+        // `execute`'s one argument: its data after the discriminator is the
+        // transaction's encoding.
+        let input = execute
+            .instructions
+            .pop()
+            .expect("the transaction ends with execute")
+            .data
+            .split_off(8);
+        execute.instructions.push(execute_from_txdata_ix(
             &s.pa_program,
             &s.payer,
             upload_id,
             s.accounts,
         ));
-        message = settle.message(&s.payer, Hash::default())?;
+        message = execute.message(&s.payer, Hash::default())?;
         let upload_transaction = |ix| PlannedTransaction {
             instructions: vec![ix],
             config: UPLOAD_TRANSACTION_CONFIG,
@@ -350,11 +406,10 @@ pub fn plan_settlement(
                 &s.pa_program,
                 &s.payer,
                 upload_id,
-                s.input.len() as u32,
+                input.len() as u32,
                 expires_slot,
             )),
-            writes: s
-                .input
+            writes: input
                 .chunks(TXDATA_CHUNK_SIZE)
                 .enumerate()
                 .map(|(i, chunk)| {
@@ -378,7 +433,7 @@ pub fn plan_settlement(
     within_limits(&message)?;
     Ok(SettlementPlan {
         upload,
-        settle,
+        execute,
         new_root: s.new_root,
     })
 }
@@ -389,6 +444,9 @@ pub(crate) mod tests {
     use crate::constants::MOCK_SELECTOR;
     use crate::generated::protocol_adapter::client::args;
     use crate::generated::protocol_adapter::constants::SCHEMA_VERSION;
+    use crate::generated::protocol_adapter::types::{
+        Action, AppData, DeletionCriterion, Delta, ExpirableBlob,
+    };
     use crate::pda::derive_tx_data_pda;
     use anchor::Discriminator;
 
@@ -422,24 +480,71 @@ pub(crate) mod tests {
         selector: MOCK_SELECTOR,
     };
 
+    /// The resource a test transaction consumes or creates, by its tag.
+    fn resource(consumed: bool, tag: [u8; 32], root: [u8; 32]) -> ResourceInstance {
+        ResourceInstance {
+            consumed,
+            tag,
+            logic_ref: [0; 32],
+            commitment_tree_root: root,
+            app_data: AppData {
+                resource_payload: vec![],
+                discovery_payload: vec![],
+                external_payload: vec![],
+                application_payload: vec![],
+            },
+        }
+    }
+
+    /// A transaction of one action consuming a resource for each
+    /// `(nullifier, root)` of `consumed` and creating one for each commitment
+    /// of `created`, whose delta proof is `padding` bytes: its encoding grows
+    /// byte for byte with it.
+    pub(crate) fn transaction(
+        consumed: &[([u8; 32], [u8; 32])],
+        created: &[[u8; 32]],
+        padding: usize,
+    ) -> Transaction {
+        let resources = consumed
+            .iter()
+            .map(|(nf, root)| resource(true, *nf, *root))
+            .chain(created.iter().map(|cm| resource(false, *cm, [0; 32])))
+            .collect::<Vec<_>>();
+        Transaction {
+            actions: if resources.is_empty() {
+                vec![]
+            } else {
+                vec![Action {
+                    resources,
+                    unit_delta: Delta::default(),
+                    action_tree_root: [0; 32],
+                }]
+            },
+            delta_proof: vec![1; padding],
+            aggregation_proof: vec![],
+            kind_tree_root: [0; 32],
+        }
+    }
+
+    /// A transaction consuming a resource for each of `nullifiers`, at the
+    /// padding leaf.
+    fn consuming(nullifiers: &[[u8; 32]], padding: usize) -> Transaction {
+        let consumed: Vec<_> = nullifiers.iter().map(|nf| (*nf, PADDING_LEAF)).collect();
+        transaction(&consumed, &[], padding)
+    }
+
     fn request<'a>(
         state: &'a PAStateAccount,
-        input: &'a [u8],
-        nullifiers: &'a [[u8; 32]],
-        consumed_roots: &'a [[u8; 32]],
-        created: &'a [[u8; 32]],
+        transaction: &'a Transaction,
         call_segments: Vec<Vec<AccountMeta>>,
     ) -> SettlementRequest<'a> {
         SettlementRequest {
             pa_program: key(9),
             payer: key(8),
-            input,
+            transaction,
             state,
             verifier: VERIFIER,
             verifier_program: key(6),
-            nullifiers,
-            consumed_roots,
-            created,
             accounts: CallAccounts {
                 segments: call_segments,
                 preceding: vec![],
@@ -459,20 +564,20 @@ pub(crate) mod tests {
     }
 
     /// The adapter's instruction in `plan`'s settlement transaction, and how
-    /// many named accounts precede its remaining ones: `settle_from_txdata`
+    /// many named accounts precede its remaining ones: `execute_from_txdata`
     /// names the upload as well.
-    fn settle_instruction(plan: &SettlementPlan) -> (&Instruction, usize) {
+    fn execute_instruction(plan: &SettlementPlan) -> (&Instruction, usize) {
         let named = if plan.upload.is_some() { 11 } else { 10 };
-        (plan.settle.instructions.last().unwrap(), named)
+        (plan.execute.instructions.last().unwrap(), named)
     }
 
-    /// The size of the inline transaction carrying an input of `len` bytes,
-    /// with nothing else in it.
-    fn inline_size(state: &PAStateAccount, len: usize) -> usize {
-        let input = vec![0u8; len];
-        let plan = plan_settlement(request(state, &input, &[], &[], &[], vec![]), 7, 500).unwrap();
-        assert!(plan.upload.is_none(), "an input of {len} bytes uploads");
-        transaction_size(&plan.settle.message(&key(8), Hash::default()).unwrap())
+    /// The size of the inline transaction executing a transaction of nothing
+    /// but a `padding`-byte delta proof.
+    fn inline_size(state: &PAStateAccount, padding: usize) -> usize {
+        let tx = transaction(&[], &[], padding);
+        let plan = plan_settlement(request(state, &tx, vec![]), 7, 500).unwrap();
+        assert!(plan.upload.is_none(), "{padding} bytes of padding upload");
+        transaction_size(&plan.execute.message(&key(8), Hash::default()).unwrap())
     }
 
     #[test]
@@ -480,17 +585,21 @@ pub(crate) mod tests {
         let leaves = [[3; 32], [4; 32]];
         let earlier_root = CommitmentTreeState::over(&leaves[..1]).unwrap().root;
         let state = state_with(&leaves);
-        let nullifiers = [[10; 32], [11; 32]];
         // The current root, a historical one twice, and the padding leaf.
-        let roots = [state.root, earlier_root, PADDING_LEAF, earlier_root];
+        let consumed = [
+            ([10; 32], state.root),
+            ([11; 32], earlier_root),
+            ([12; 32], PADDING_LEAF),
+            ([13; 32], earlier_root),
+        ];
         let segment = vec![
             AccountMeta::new_readonly(key(20), false),
             AccountMeta::new(key(21), false),
         ];
         let (pa_state, _) = derive_pa_state_pda(&key(9));
-        let mut expected: Vec<AccountMeta> = nullifiers
+        let mut expected: Vec<AccountMeta> = consumed
             .iter()
-            .map(|nf| AccountMeta::new(derive_nullifier_pda(&key(9), &pa_state, nf).0, false))
+            .map(|(nf, _)| AccountMeta::new(derive_nullifier_pda(&key(9), &pa_state, nf).0, false))
             .collect();
         expected.extend(segment.clone());
         // One marker per distinct root other than the padding leaf, the current root included.
@@ -500,27 +609,16 @@ pub(crate) mod tests {
             AccountMeta::new_readonly(derive_root_marker_pda(&key(9), &pa_state, root).0, false)
         }));
 
-        // The same remaining accounts whether the input is inline or uploaded.
-        for input in [vec![1u8; 5], vec![1u8; v1::MAX_TRANSACTION_SIZE]] {
-            let plan = plan_settlement(
-                request(
-                    &state,
-                    &input,
-                    &nullifiers,
-                    &roots,
-                    &[],
-                    vec![segment.clone()],
-                ),
-                7,
-                500,
-            )
-            .unwrap();
-            let (settle, named) = settle_instruction(&plan);
+        // The same remaining accounts whether the transaction is inline or uploaded.
+        for padding in [5, v1::MAX_TRANSACTION_SIZE] {
+            let tx = transaction(&consumed, &[], padding);
+            let plan =
+                plan_settlement(request(&state, &tx, vec![segment.clone()]), 7, 500).unwrap();
+            let (execute, named) = execute_instruction(&plan);
             assert_eq!(
-                settle.accounts[named..],
+                execute.accounts[named..],
                 expected[..],
-                "input of {} bytes",
-                input.len()
+                "padding of {padding} bytes"
             );
         }
     }
@@ -528,13 +626,8 @@ pub(crate) mod tests {
     #[test]
     fn a_settlement_that_creates_commitments_names_the_marker_of_the_root_it_produces() {
         let state = state_with(&[[3; 32]]);
-        let created = [[5; 32], [6; 32]];
-        let plan = plan_settlement(
-            request(&state, b"input", &[], &[], &created, vec![]),
-            7,
-            500,
-        )
-        .unwrap();
+        let tx = transaction(&[], &[[5; 32], [6; 32]], 5);
+        let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
         let expected_root = CommitmentTreeState::over(&[[3; 32], [5; 32], [6; 32]])
             .unwrap()
             .root;
@@ -542,41 +635,44 @@ pub(crate) mod tests {
         let (pa_state, _) = derive_pa_state_pda(&key(9));
         let marker = derive_root_marker_pda(&key(9), &pa_state, &expected_root).0;
         // new_root_marker follows pa_state, the payer and the system program.
-        let (settle, _) = settle_instruction(&plan);
-        assert_eq!(settle.accounts[3], AccountMeta::new(marker, false));
+        let (execute, _) = execute_instruction(&plan);
+        assert_eq!(execute.accounts[3], AccountMeta::new(marker, false));
 
-        let none =
-            plan_settlement(request(&state, b"input", &[], &[], &[], vec![]), 7, 500).unwrap();
+        let nothing = transaction(&[], &[], 5);
+        let none = plan_settlement(request(&state, &nothing, vec![]), 7, 500).unwrap();
         assert_eq!(none.new_root, None);
         // Anchor marks an absent optional account by the program's own address.
-        let (settle, _) = settle_instruction(&none);
-        assert_eq!(settle.accounts[3], AccountMeta::new_readonly(key(9), false));
+        let (execute, _) = execute_instruction(&none);
+        assert_eq!(
+            execute.accounts[3],
+            AccountMeta::new_readonly(key(9), false)
+        );
     }
 
     #[test]
-    fn a_settlement_that_fits_one_transaction_carries_its_input_inline() {
+    fn a_settlement_that_fits_one_transaction_carries_its_transaction_inline() {
         let state = state_with(&[]);
         let preceding = Instruction::new_with_bytes(key(30), b"check", vec![]);
-        let mut req = request(&state, b"input", &[], &[], &[], vec![]);
+        let tx = transaction(&[], &[], 5);
+        let mut req = request(&state, &tx, vec![]);
         req.accounts.preceding = vec![preceding.clone()];
         let plan = plan_settlement(req, 7, 500).unwrap();
-        assert!(plan.upload.is_none(), "a 5-byte input uploads");
+        assert!(plan.upload.is_none(), "a small transaction uploads");
         assert_eq!(plan.transaction_count(), 1);
-        assert_eq!(plan.settle.config, SETTLE_TRANSACTION_CONFIG);
-        let transaction = &plan.settle.instructions;
-        // The preceding instructions first, then `settle` with the input.
-        assert_eq!(transaction.len(), 2);
-        assert_eq!(transaction[0], preceding);
-        let settle = &transaction[1];
-        assert_eq!(&settle.data[..8], args::Settle::DISCRIMINATOR);
-        assert_eq!(settle.data[8..12], 5u32.to_le_bytes());
-        assert_eq!(&settle.data[12..], b"input");
+        assert_eq!(plan.execute.config, SETTLE_TRANSACTION_CONFIG);
+        let instructions = &plan.execute.instructions;
+        // The preceding instructions first, then `execute` of the transaction.
+        assert_eq!(instructions.len(), 2);
+        assert_eq!(instructions[0], preceding);
+        let execute = &instructions[1];
+        assert_eq!(&execute.data[..8], args::Execute::DISCRIMINATOR);
+        assert_eq!(execute.data[8..], encoded(&tx)[..]);
         let router_program = VERIFIER.router;
         let (router, entry) = derive_verifier_router_pdas(&router_program, VERIFIER.selector);
         for k in [router_program, router, entry, key(6)] {
             assert!(
-                settle.accounts.iter().any(|a| a.pubkey == k),
-                "settle names {k}"
+                execute.accounts.iter().any(|a| a.pubkey == k),
+                "execute names {k}"
             );
         }
     }
@@ -584,23 +680,28 @@ pub(crate) mod tests {
     #[test]
     fn the_largest_inline_transaction_is_the_v1_limit_and_one_byte_more_uploads() {
         let state = state_with(&[]);
-        // Each input byte adds one byte to the transaction.
+        // Each byte of padding adds one byte to the transaction.
         let largest = v1::MAX_TRANSACTION_SIZE - inline_size(&state, 0);
         assert_eq!(inline_size(&state, largest), v1::MAX_TRANSACTION_SIZE);
-        let input = vec![0u8; largest + 1];
-        let plan = plan_settlement(request(&state, &input, &[], &[], &[], vec![]), 7, 500).unwrap();
+        let tx = transaction(&[], &[], largest + 1);
+        let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
         assert!(
             plan.upload.is_some(),
-            "an input one byte over the inline limit is uploaded"
+            "a transaction one byte over the inline limit is uploaded"
         );
     }
 
     #[test]
     fn a_settlement_too_large_for_one_transaction_is_uploaded_in_chunks_at_their_offsets() {
         let state = state_with(&[]);
-        let input: Vec<u8> = (0..(2 * TXDATA_CHUNK_SIZE + 5)).map(|i| i as u8).collect();
+        // A transaction of no actions encodes as the empty action list (4
+        // bytes), the delta proof (4 + padding), the aggregation proof (4)
+        // and the kind tree root (32).
+        let tx = transaction(&[], &[], 2 * TXDATA_CHUNK_SIZE + 5 - 44);
+        let input = encoded(&tx);
+        assert_eq!(input.len(), 2 * TXDATA_CHUNK_SIZE + 5);
         let preceding = Instruction::new_with_bytes(key(30), b"check", vec![]);
-        let mut req = request(&state, &input, &[], &[], &[], vec![]);
+        let mut req = request(&state, &tx, vec![]);
         req.accounts.preceding = vec![preceding.clone()];
         let plan = plan_settlement(req, 7, 500).unwrap();
         // The init, three writes, the settlement and the close.
@@ -611,7 +712,7 @@ pub(crate) mod tests {
             close,
         }) = plan.upload
         else {
-            panic!("an input of two chunks settles inline");
+            panic!("a transaction of two chunks settles inline");
         };
         let upload_transaction = |ix| PlannedTransaction {
             instructions: vec![ix],
@@ -637,14 +738,17 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(writes, expected);
-        // The preceding instructions first, then `settle_from_txdata` of the upload.
-        assert_eq!(plan.settle.config, SETTLE_TRANSACTION_CONFIG);
-        let settle = &plan.settle.instructions;
-        assert_eq!(settle.len(), 2);
-        assert_eq!(settle[0], preceding);
-        assert_eq!(&settle[1].data[..8], args::SettleFromTxdata::DISCRIMINATOR);
+        // The preceding instructions first, then `execute_from_txdata` of the upload.
+        assert_eq!(plan.execute.config, SETTLE_TRANSACTION_CONFIG);
+        let execute = &plan.execute.instructions;
+        assert_eq!(execute.len(), 2);
+        assert_eq!(execute[0], preceding);
         assert_eq!(
-            settle[1].accounts[1],
+            &execute[1].data[..8],
+            args::ExecuteFromTxdata::DISCRIMINATOR
+        );
+        assert_eq!(
+            execute[1].accounts[1],
             AccountMeta::new_readonly(tx_data, false)
         );
         assert_eq!(
@@ -653,21 +757,22 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn a_settlement_naming_more_accounts_than_a_transaction_locks_is_refused() {
-        let state = state_with(&[]);
-        let nullifiers: Vec<[u8; 32]> = (0..usize::from(v1::MAX_ADDRESSES))
+    /// `n` distinct nullifiers.
+    fn nullifiers(n: usize) -> Vec<[u8; 32]> {
+        (0..n)
             .map(|i| {
                 let mut nf = [0u8; 32];
                 nf[..8].copy_from_slice(&(i as u64).to_le_bytes());
                 nf
             })
-            .collect();
-        let result = plan_settlement(
-            request(&state, b"input", &nullifiers, &[], &[], vec![]),
-            7,
-            500,
-        );
+            .collect()
+    }
+
+    #[test]
+    fn a_settlement_naming_more_accounts_than_a_transaction_locks_is_refused() {
+        let state = state_with(&[]);
+        let tx = consuming(&nullifiers(usize::from(v1::MAX_ADDRESSES)), 5);
+        let result = plan_settlement(request(&state, &tx, vec![]), 7, 500);
         assert!(
             matches!(result, Err(PlanError::TooManyAccounts { accounts }) if accounts > usize::from(v1::MAX_ADDRESSES)),
             "{}",
@@ -678,39 +783,25 @@ pub(crate) mod tests {
     #[test]
     fn an_upload_whose_settlement_names_one_account_too_many_is_refused() {
         let state = state_with(&[]);
-        let nullifiers_for = |n: usize| -> Vec<[u8; 32]> {
-            (0..n)
-                .map(|i| {
-                    let mut nf = [0u8; 32];
-                    nf[..8].copy_from_slice(&(i as u64).to_le_bytes());
-                    nf
-                })
-                .collect()
-        };
-        let accounts = |nullifiers: &[[u8; 32]], input: &[u8]| {
-            let plan =
-                plan_settlement(request(&state, input, nullifiers, &[], &[], vec![]), 7, 500)
-                    .unwrap();
-            assert!(plan.upload.is_none(), "a 5-byte input uploads");
-            plan.settle
+        // Each nullifier names one account; the padding uploads every one of
+        // these transactions, so `execute_from_txdata` names the upload too.
+        let uploaded = |n: usize| consuming(&nullifiers(n), v1::MAX_TRANSACTION_SIZE);
+        let accounts = |n: usize| {
+            let tx = uploaded(n);
+            let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
+            assert!(plan.upload.is_some(), "{n} nullifiers settle inline");
+            plan.execute
                 .message(&key(8), Hash::default())
                 .unwrap()
                 .account_keys
                 .len()
         };
-        // Enough nullifiers that `settle` names exactly the most accounts a
-        // transaction locks; `settle_from_txdata` names the upload as well.
-        let nullifiers = nullifiers_for(usize::from(v1::MAX_ADDRESSES) - accounts(&[], b"input"));
-        assert_eq!(
-            accounts(&nullifiers, b"input"),
-            usize::from(v1::MAX_ADDRESSES)
-        );
-        let input = vec![0u8; v1::MAX_TRANSACTION_SIZE];
-        let result = plan_settlement(
-            request(&state, &input, &nullifiers, &[], &[], vec![]),
-            7,
-            500,
-        );
+        // Enough nullifiers that the upload's settlement names exactly the
+        // most accounts a transaction locks, then one more.
+        let n = usize::from(v1::MAX_ADDRESSES) - accounts(0);
+        assert_eq!(accounts(n), usize::from(v1::MAX_ADDRESSES));
+        let tx = uploaded(n + 1);
+        let result = plan_settlement(request(&state, &tx, vec![]), 7, 500);
         assert!(
             matches!(result, Err(PlanError::TooManyAccounts { accounts }) if accounts == usize::from(v1::MAX_ADDRESSES) + 1),
             "an upload whose settlement names {} accounts is planned: {}",
@@ -722,8 +813,9 @@ pub(crate) mod tests {
     #[test]
     fn a_settlement_transaction_too_large_even_from_an_upload_is_refused() {
         let state = state_with(&[]);
+        let tx = transaction(&[], &[], 5);
         // Preceding instructions that alone overflow a transaction.
-        let mut req = request(&state, b"input", &[], &[], &[], vec![]);
+        let mut req = request(&state, &tx, vec![]);
         req.accounts.preceding = vec![Instruction::new_with_bytes(
             key(30),
             &vec![0u8; v1::MAX_TRANSACTION_SIZE],
@@ -755,12 +847,56 @@ pub(crate) mod tests {
     #[test]
     fn the_transaction_size_is_the_serialized_message_and_its_signatures() {
         let state = state_with(&[]);
-        let plan =
-            plan_settlement(request(&state, b"input", &[], &[], &[], vec![]), 7, 500).unwrap();
-        let message = plan.settle.message(&key(8), Hash::default()).unwrap();
+        let tx = transaction(&[], &[], 5);
+        let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
+        let message = plan.execute.message(&key(8), Hash::default()).unwrap();
         assert_eq!(
             transaction_size(&message),
             message.serialize().len() + 64 * usize::from(message.header.num_required_signatures)
         );
+    }
+
+    #[test]
+    fn the_external_calls_are_each_actions_resources_calls_in_list_order() {
+        let call = |n: u8| SolanaExternalCall {
+            program_id: [n; 32],
+            instruction_data: vec![n; n as usize],
+            expected_output: vec![1],
+            output_mode: crate::external_call::OutputMode::ReturnData,
+            num_accounts: n,
+        };
+        let blob = |bytes: Vec<u8>| ExpirableBlob {
+            deletion_criterion: DeletionCriterion::Immediately,
+            blob: bytes,
+        };
+        let mut tx = transaction(&[([2; 32], PADDING_LEAF)], &[[1; 32], [3; 32]], 0);
+        let mut second = tx.actions[0].clone();
+        tx.actions[0].resources.rotate_right(1);
+        assert_eq!(
+            tx.actions[0]
+                .resources
+                .iter()
+                .map(|r| r.consumed)
+                .collect::<Vec<_>>(),
+            [false, true, false],
+            "the action lists a created resource, the consumed one, a created one"
+        );
+        second.resources.truncate(2);
+        tx.actions.push(second);
+        // Each resource lists its calls in run order; the created resources
+        // around the consumed one run before and after it.
+        let first = &mut tx.actions[0].resources;
+        first[0].app_data.external_payload = vec![blob(call(1).encode()), blob(call(2).encode())];
+        first[1].app_data.external_payload = vec![blob(call(3).encode())];
+        first[2].app_data.external_payload = vec![blob(call(4).encode())];
+        tx.actions[1].resources[1].app_data.external_payload = vec![blob(call(5).encode())];
+        let calls = external_calls(&tx).expect("external calls");
+        println!("{calls:?}");
+        assert_eq!(calls, (1..=5).map(call).collect::<Vec<_>>());
+
+        tx.actions[1].resources[0].app_data.external_payload = vec![blob(vec![0xff; 4])];
+        let refused = external_calls(&tx);
+        println!("{refused:?}");
+        assert!(refused.is_err(), "{refused:?}");
     }
 }

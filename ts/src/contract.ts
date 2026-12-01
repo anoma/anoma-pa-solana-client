@@ -31,7 +31,7 @@ import {
 import { coder } from "./coder.js";
 import { PADDING_LEAF } from "./constants.js";
 import { clusterOfGenesisHash, protocolAdapterAddress, type Environment } from "./addresses.js";
-import { BindingsError } from "./error.js";
+import { BindingsError, ContractError } from "./error.js";
 import { idl, idlConstant, idlSeed } from "./idl.js";
 import {
   deriveEventAuthorityPda,
@@ -42,14 +42,18 @@ import {
   type AdapterVerifier,
 } from "./pda.js";
 
-/** The RPC's answer `response`, a failed request thrown as `RpcTransportError`. */
-async function answered<T>(what: string, response: Promise<T>): Promise<T> {
+/** The RPC's answer `response`, a failed request thrown as `failed` makes it. */
+async function answeredOr<T>(response: Promise<T>, failed: (error: unknown) => Error): Promise<T> {
   try {
     return await response;
   } catch (error) {
-    throw new BindingsError({ kind: "RpcTransportError", what, error: String(error) }, { cause: error });
+    throw failed(error);
   }
 }
+
+/** The RPC's answer `response` to a read, a failed request thrown as `TransportError`. */
+const answered = <T>(what: string, response: Promise<T>): Promise<T> =>
+  answeredOr(response, (error) => new ContractError({ kind: "TransportError", what, error: String(error) }, { cause: error }));
 
 /** The adapter `environment` records on the cluster whose genesis hash is `genesisHash`. */
 export function recordedAddress(environment: Environment, genesisHash: string): Address {
@@ -65,12 +69,15 @@ export async function protocolAdapter(
   rpc: Rpc<SolanaRpcApiMainnet>,
   environment: Environment,
 ): Promise<ProtocolAdapterInstance> {
-  const genesisHash = await answered("the genesis hash", rpc.getGenesisHash().send());
+  const genesisHash = await answeredOr(
+    rpc.getGenesisHash().send(),
+    (error) => new BindingsError({ kind: "RpcTransportError", error: String(error) }, { cause: error }),
+  );
   return new ProtocolAdapterInstance(recordedAddress(environment, genesisHash), rpc);
 }
 
 /**
- * The accounts every settlement instruction (`settle`, `settle_from_txdata`)
+ * The accounts every settlement instruction (`execute`, `execute_from_txdata`)
  * names besides its payer and its upload, then its
  * remaining accounts.
  */
@@ -93,6 +100,87 @@ export interface SettlementAccounts {
 export interface DeniedLogicRef {
   logicRef: Uint8Array;
   consumed: boolean;
+}
+
+/**
+ * pa-evm's `Transaction`, the argument of `execute`: the aggregated actions,
+ * the delta proof's `r ‖ s ‖ v`, the aggregation proof as the verifier
+ * router's seal, and the kind tree root.
+ */
+export interface Transaction {
+  actions: Action[];
+  deltaProof: Uint8Array;
+  aggregationProof: Uint8Array;
+  kindTreeRoot: Uint8Array;
+}
+
+/** pa-evm's `Action`. */
+export interface Action {
+  resources: ResourceInstance[];
+  unitDelta: Delta;
+  actionTreeRoot: Uint8Array;
+}
+
+/**
+ * pa-evm's `ResourceInstance`: a consumed resource's `tag` is its nullifier,
+ * a created one's its commitment, whose `commitmentTreeRoot` is zero.
+ */
+export interface ResourceInstance {
+  consumed: boolean;
+  tag: Uint8Array;
+  logicRef: Uint8Array;
+  commitmentTreeRoot: Uint8Array;
+  appData: AppData;
+}
+
+/** pa-evm's `Delta`: a secp256k1 point, its coordinates as integers. */
+export interface Delta {
+  x: bigint;
+  y: bigint;
+}
+
+/** pa-evm's `AppData`. */
+export interface AppData {
+  resourcePayload: ExpirableBlob[];
+  discoveryPayload: ExpirableBlob[];
+  externalPayload: ExpirableBlob[];
+  applicationPayload: ExpirableBlob[];
+}
+
+/** pa-evm's `ExpirableBlob`. */
+export interface ExpirableBlob {
+  deletionCriterion: DeletionCriterion;
+  blob: Uint8Array;
+}
+
+/** pa-evm's `DeletionCriterion`. */
+export type DeletionCriterion = "Immediately" | "Never";
+
+/** `transaction` under its IDL names, as the coder encodes it. */
+function transactionArg(transaction: Transaction): object {
+  const blobs = (payload: ExpirableBlob[]) =>
+    payload.map((b) => ({ deletion_criterion: { [b.deletionCriterion]: {} }, blob: b.blob }));
+  return {
+    actions: transaction.actions.map((action) => ({
+      resources: action.resources.map((r) => ({
+        consumed: r.consumed,
+        tag: Array.from(r.tag),
+        logic_ref: Array.from(r.logicRef),
+        commitment_tree_root: Array.from(r.commitmentTreeRoot),
+        app_data: {
+          resource_payload: blobs(r.appData.resourcePayload),
+          discovery_payload: blobs(r.appData.discoveryPayload),
+          external_payload: blobs(r.appData.externalPayload),
+          application_payload: blobs(r.appData.applicationPayload),
+        },
+      })),
+      unit_delta: { x: action.unitDelta.x, y: action.unitDelta.y },
+      action_tree_root: Array.from(action.actionTreeRoot),
+    })),
+    delta_proof: transaction.deltaProof,
+    aggregation_proof: transaction.aggregationProof,
+    kind_tree_root: Array.from(transaction.kindTreeRoot),
+  };
 }
 
 /** The settlement accounts by their IDL names, which every settlement instruction takes. */
@@ -167,13 +255,13 @@ export class ProtocolAdapterInstance {
     const address = await this.paState();
     const what = `the adapter's state ${address}`;
     const account = await this.account(address, what);
-    if (account === null) throw new BindingsError({ kind: "AccountMissing", address });
+    if (account === null) throw new ContractError({ kind: "AccountMissing", address });
     // The layout number sits right after the discriminator in every layout.
     const discriminator = coder.accounts.accountDiscriminator("PAStateAccount");
     const schemaVersion = idlConstant("SCHEMA_VERSION");
     const found = account.data[discriminator.length];
     if (containsBytes(account.data, discriminator, 0) && found !== schemaVersion) {
-      throw new BindingsError({
+      throw new ContractError({
         kind: "Decode",
         what,
         error: `its schema version is ${found}; this client reads ${schemaVersion}`,
@@ -182,7 +270,7 @@ export class ProtocolAdapterInstance {
     try {
       return coder.accounts.decode("PAStateAccount", account.data);
     } catch (error) {
-      throw new BindingsError({ kind: "Decode", what, error: String(error) }, { cause: error });
+      throw new ContractError({ kind: "Decode", what, error: String(error) }, { cause: error });
     }
   }
 
@@ -227,7 +315,7 @@ export class ProtocolAdapterInstance {
         .send(),
     );
     if (value.err !== null) {
-      throw new BindingsError({ kind: "Simulation", error: value.err, logs: value.logs ?? [] });
+      throw new ContractError({ kind: "Simulation", error: value.err, logs: value.logs ?? [] });
     }
     return returnedBytes(this.address, value.returnData);
   }
@@ -529,20 +617,20 @@ export class ProtocolAdapterInstance {
     );
   }
 
-  /** `settle` of `input`, paid for by `payer`. */
-  settleIx(payer: Address, input: Uint8Array, settlement: SettlementAccounts): Promise<Instruction> {
+  /** `execute(transaction)`, paid for by `payer`. */
+  executeIx(payer: Address, transaction: Transaction, settlement: SettlementAccounts): Promise<Instruction> {
     return this.instruction(
-      "settle",
+      "execute",
       { payer, ...settlementNamed(settlement) },
-      { transaction_data: input },
+      { transaction: transactionArg(transaction) },
       settlement.remainingAccounts,
     );
   }
 
-  /** `settle_from_txdata` of `authority`'s upload `uploadId`. */
-  async settleFromTxdataIx(authority: Address, uploadId: bigint, settlement: SettlementAccounts): Promise<Instruction> {
+  /** `execute_from_txdata` of `authority`'s upload `uploadId`. */
+  async executeFromTxdataIx(authority: Address, uploadId: bigint, settlement: SettlementAccounts): Promise<Instruction> {
     return this.instruction(
-      "settle_from_txdata",
+      "execute_from_txdata",
       { tx_data: await this.txData(authority, uploadId), authority, ...settlementNamed(settlement) },
       { upload_id: uploadId },
       settlement.remainingAccounts,
@@ -579,8 +667,8 @@ export function isLogicRefDenied(
 }
 
 /** A failure to decode what `program` returned. */
-function returnDecodeError(program: Address, error: string): BindingsError {
-  return new BindingsError({ kind: "Decode", what: `the return data of ${program}`, error });
+function returnDecodeError(program: Address, error: string): ContractError {
+  return new ContractError({ kind: "Decode", what: `the return data of ${program}`, error });
 }
 
 /** The bytes `program` returned, as a simulation reports them. */

@@ -5,15 +5,14 @@
 //! accounts and arguments are generated from its IDL (`generated`); the rest is
 //! what the IDL does not describe: settlement planning, the CPI event framing,
 //! the PDAs the instructions take as remaining accounts, the Merkle helpers, the
-//! settlement input, RPC submission, the external calls' wire format, the
+//! conversion of an ARM transaction (`conversion`), RPC submission, the external
+//! calls' wire format, the
 //! deployment record (`addresses`), and the adapter instance (`contract`), as
 //! pa-evm's bindings name them, with its errors (`error`).
 
 pub mod constants;
 pub mod external_call;
 pub mod merkle;
-#[cfg(feature = "arm")]
-pub mod settlement_input;
 
 #[cfg(feature = "solana")]
 pub mod accounts;
@@ -21,6 +20,8 @@ pub mod accounts;
 pub mod addresses;
 #[cfg(feature = "rpc")]
 pub mod contract;
+#[cfg(feature = "arm")]
+pub mod conversion;
 #[cfg(feature = "rpc")]
 pub mod error;
 #[cfg(feature = "estimate")]
@@ -31,6 +32,8 @@ pub mod events;
 pub mod forwarders;
 #[cfg(feature = "solana")]
 pub mod generated;
+#[cfg(feature = "rpc")]
+pub mod helpers;
 #[cfg(feature = "solana")]
 pub mod instructions;
 #[cfg(feature = "solana")]
@@ -53,9 +56,9 @@ pub use accounts::{decode_pa_state, StateDecodeError};
 pub use events::{cpi_event_discriminator, decode_cpi_event, EventDecodeError};
 #[cfg(feature = "solana")]
 pub use instructions::{
-    deny_logic_refs_ix, initialize_ix, migrate_state_ix, pause_ix, renounce_ownership_ix,
-    risc_zero_verifier_paused_ix, risc_zero_verifier_router_ix, risc_zero_verifier_selector_ix,
-    set_kind_tree_root_ix, settle_from_txdata_ix, settle_ix, transfer_ownership_ix,
+    deny_logic_refs_ix, execute_from_txdata_ix, execute_ix, initialize_ix, migrate_state_ix,
+    pause_ix, renounce_ownership_ix, risc_zero_verifier_paused_ix, risc_zero_verifier_router_ix,
+    risc_zero_verifier_selector_ix, set_kind_tree_root_ix, transfer_ownership_ix,
     txdata_close_expired_ix, txdata_close_ix, txdata_extend_ix, txdata_init_ix, txdata_write_ix,
     unpause_ix, update_expiry_config_ix, upgrade_ix, version_ix, SettlementAccounts,
 };
@@ -68,6 +71,6 @@ pub use pda::{
 };
 #[cfg(feature = "solana")]
 pub use settlement::{
-    plan_settlement, transaction_size, PlanError, PlannedTransaction, SettlementPlan,
-    SettlementRequest, Upload,
+    external_calls, plan_settlement, settled_resources, transaction_size, PlanError,
+    PlannedTransaction, SettledResources, SettlementPlan, SettlementRequest, Upload,
 };

@@ -9,7 +9,7 @@ use solana_pubkey::Pubkey;
 use solana_sdk_ids::{bpf_loader_upgradeable, system_program, sysvar};
 
 use crate::generated::protocol_adapter::client::{accounts, args};
-use crate::generated::protocol_adapter::types::DeniedLogicRef;
+use crate::generated::protocol_adapter::types::{DeniedLogicRef, Transaction};
 use crate::generated::protocol_adapter::ID;
 use crate::pda::{
     derive_event_authority_pda, derive_pa_state_pda, derive_program_data_address,
@@ -412,8 +412,8 @@ pub fn txdata_close_expired_ix(
     )
 }
 
-/// The accounts every settlement instruction (`settle`,
-/// `settle_from_txdata`) names besides its payer and its upload, then its
+/// The accounts every settlement instruction (`execute`,
+/// `execute_from_txdata`) names besides its payer and its upload, then its
 /// remaining accounts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettlementAccounts {
@@ -429,17 +429,17 @@ pub struct SettlementAccounts {
     pub remaining_accounts: Vec<AccountMeta>,
 }
 
-/// Build a PA `settle` instruction, which carries the settlement input
-/// itself, paid for by `payer`.
-pub fn settle_ix(
+/// Build a PA `execute` instruction, pa-evm's `execute(transaction)`, which
+/// carries the transaction itself, paid for by `payer`.
+pub fn execute_ix(
     pa_program: &Pubkey,
     payer: &Pubkey,
-    input: &[u8],
+    transaction: &Transaction,
     settlement: SettlementAccounts,
 ) -> Instruction {
     instruction(
         pa_program,
-        accounts::Settle {
+        accounts::Execute {
             pa_state: derive_pa_state_pda(pa_program).0,
             payer: *payer,
             system_program: system_program::id(),
@@ -452,15 +452,15 @@ pub fn settle_ix(
             program: *pa_program,
         },
         settlement.remaining_accounts,
-        args::Settle {
-            transaction_data: input.to_vec(),
+        args::Execute {
+            transaction: transaction.clone(),
         },
     )
 }
 
-/// Build a PA `settle_from_txdata` instruction, which settles the input
-/// `authority` uploaded to `tx_data` under `upload_id`.
-pub fn settle_from_txdata_ix(
+/// Build a PA `execute_from_txdata` instruction, which executes the
+/// transaction `authority` uploaded to `tx_data` under `upload_id`.
+pub fn execute_from_txdata_ix(
     pa_program: &Pubkey,
     authority: &Pubkey,
     upload_id: u64,
@@ -468,7 +468,7 @@ pub fn settle_from_txdata_ix(
 ) -> Instruction {
     instruction(
         pa_program,
-        accounts::SettleFromTxdata {
+        accounts::ExecuteFromTxdata {
             pa_state: derive_pa_state_pda(pa_program).0,
             tx_data: derive_tx_data_pda(pa_program, authority, upload_id).0,
             authority: *authority,
@@ -482,7 +482,7 @@ pub fn settle_from_txdata_ix(
             program: *pa_program,
         },
         settlement.remaining_accounts,
-        args::SettleFromTxdata { upload_id },
+        args::ExecuteFromTxdata { upload_id },
     )
 }
 
@@ -521,10 +521,10 @@ mod tests {
             .clone()
     }
 
-    /// The verifier router the adapter build's IDL fixes `settle`'s
+    /// The verifier router the adapter build's IDL fixes `execute`'s
     /// `verifier_router_program` to: the build's `RISC_ZERO_VERIFIER_ROUTER`.
     fn idl_router() -> Pubkey {
-        idl_account("settle", "verifier_router_program")["address"]
+        idl_account("execute", "verifier_router_program")["address"]
             .as_str()
             .unwrap()
             .parse()
@@ -656,10 +656,24 @@ mod tests {
 
     #[test]
     fn the_inline_settlement_instruction_matches_the_adapters_idl() {
-        let input = b"input";
-        let encoded_input = [&5u32.to_le_bytes()[..], input].concat();
-        let settle = settle_ix(&ID, &key(1), input, settlement(Some(key(10)), false));
-        let by_name = assert_matches_the_adapters_idl(&settle, "settle", &encoded_input);
+        let transaction = Transaction {
+            actions: vec![],
+            delta_proof: vec![1, 1],
+            aggregation_proof: vec![2],
+            kind_tree_root: [3; 32],
+        };
+        // The fields in the IDL's order: no actions, the two proofs, the root.
+        let encoded = [
+            &0u32.to_le_bytes()[..],
+            &2u32.to_le_bytes(),
+            &[1, 1],
+            &1u32.to_le_bytes(),
+            &[2],
+            &[3; 32],
+        ]
+        .concat();
+        let execute = execute_ix(&ID, &key(1), &transaction, settlement(Some(key(10)), false));
+        let by_name = assert_matches_the_adapters_idl(&execute, "execute", &encoded);
         assert_eq!(by_name("payer"), key(1));
         assert_eq!(by_name("new_root_marker"), key(10));
         assert_eq!(by_name("verifier_program"), key(14));
@@ -669,9 +683,9 @@ mod tests {
     fn the_upload_instructions_match_the_adapters_idl() {
         let tx_data = |pa: &Pubkey| derive_tx_data_pda(pa, &key(1), 7).0;
         let accounts = settlement(None, false);
-        let ix = settle_from_txdata_ix(&ID, &key(1), 7, accounts);
+        let ix = execute_from_txdata_ix(&ID, &key(1), 7, accounts);
         let by_name =
-            assert_matches_the_adapters_idl(&ix, "settle_from_txdata", &7u64.to_le_bytes());
+            assert_matches_the_adapters_idl(&ix, "execute_from_txdata", &7u64.to_le_bytes());
         assert_eq!(by_name("tx_data"), tx_data(&ID));
         assert_eq!(by_name("new_root_marker"), ID);
         let ix = txdata_init_ix(&ID, &key(1), 7, 900, 500);
