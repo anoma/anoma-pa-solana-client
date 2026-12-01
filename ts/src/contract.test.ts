@@ -21,6 +21,7 @@ import {
   capacity,
   emptySubtreeRoots,
   isLogicRefDenied,
+  protocolAdapter,
   ProtocolAdapterInstance,
   recordedAddress,
   decodeBool,
@@ -140,6 +141,17 @@ describe("the reads computed from the state", () => {
       console.log(`${what}: ${e.message}`);
       expect(e.detail.kind, what).toBe("Decode");
     }
+  });
+});
+
+describe("protocolAdapter", () => {
+  // Making an instance fails as pa-evm's bindings do when the RPC does not
+  // answer: a BindingsError, not a read's ContractError.
+  it("fails with RpcTransportError when the RPC cannot answer", async () => {
+    const e = await protocolAdapter(createSolanaRpc("http://127.0.0.1:1"), "staging").catch((error: unknown) => error);
+    console.log(String(e));
+    expect(e).toBeInstanceOf(BindingsError);
+    expect(e).toMatchObject({ detail: { kind: "RpcTransportError" } });
   });
 });
 

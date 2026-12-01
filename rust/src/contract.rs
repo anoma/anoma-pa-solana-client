@@ -144,44 +144,13 @@ impl<'a> ProtocolAdapterInstance<'a> {
         Ok(self.state().await?.paused)
     }
 
-    /// What the view `ix` of the adapter returns, simulated with `fee_payer`,
-    /// any funded system account, paying the simulation's fee (nothing is
-    /// signed or sent): the counterpart of an `eth_call`.
     async fn view<T: AnchorDeserialize>(
         &self,
         ix: Instruction,
         fee_payer: &Pubkey,
         what: &str,
     ) -> Result<T> {
-        let message = Message::new(&[ix], Some(fee_payer));
-        let unsigned = VersionedTransaction {
-            signatures: vec![
-                Signature::default();
-                usize::from(message.header.num_required_signatures)
-            ],
-            message: VersionedMessage::Legacy(message),
-        };
-        let simulated = self
-            .rpc
-            .simulate_transaction_with_config(
-                &unsigned,
-                RpcSimulateTransactionConfig {
-                    sig_verify: false,
-                    replace_recent_blockhash: true,
-                    commitment: Some(self.rpc.commitment()),
-                    ..RpcSimulateTransactionConfig::default()
-                },
-            )
-            .await
-            .map_err(transport_error(&format!("the simulation of {what}")))?
-            .value;
-        if let Some(error) = simulated.err {
-            return Err(Error::Simulation {
-                error: error.into(),
-                logs: simulated.logs.unwrap_or_default(),
-            });
-        }
-        returned::<T>(&self.address, simulated.return_data)
+        view(self.rpc, &self.address, ix, fee_payer, what).await
     }
 
     /// `riscZeroVerifierPaused()`: whether the router has paused the
@@ -490,6 +459,44 @@ fn is_logic_ref_denied(state: &PAStateAccount, logic_ref: &[u8; 32], consumed: b
     } else {
         state.denied_created_logic_refs.contains(logic_ref)
     }
+}
+
+/// What the view `ix` of `program` returns, simulated over `rpc` with
+/// `fee_payer`, any funded system account, paying the simulation's fee
+/// (nothing is signed or sent): the counterpart of an `eth_call`. `what`
+/// names the view in an error.
+pub async fn view<T: AnchorDeserialize>(
+    rpc: &RpcClient,
+    program: &Pubkey,
+    ix: Instruction,
+    fee_payer: &Pubkey,
+    what: &str,
+) -> Result<T> {
+    let message = Message::new(&[ix], Some(fee_payer));
+    let unsigned = VersionedTransaction {
+        signatures: vec![Signature::default(); usize::from(message.header.num_required_signatures)],
+        message: VersionedMessage::Legacy(message),
+    };
+    let simulated = rpc
+        .simulate_transaction_with_config(
+            &unsigned,
+            RpcSimulateTransactionConfig {
+                sig_verify: false,
+                replace_recent_blockhash: true,
+                commitment: Some(rpc.commitment()),
+                ..RpcSimulateTransactionConfig::default()
+            },
+        )
+        .await
+        .map_err(transport_error(&format!("the simulation of {what}")))?
+        .value;
+    if let Some(error) = simulated.err {
+        return Err(Error::Simulation {
+            error: error.into(),
+            logs: simulated.logs.unwrap_or_default(),
+        });
+    }
+    returned::<T>(program, simulated.return_data)
 }
 
 /// The value of type `T` that `program` returned, as a simulation reports
@@ -868,6 +875,20 @@ mod tests {
     /// adapter accepts it with no marker), so answering needs no account.
     /// Nothing listens on port 1: any other root's read fails with
     /// `TransportError`.
+    /// Making an instance fails as pa-evm's bindings do when the RPC does
+    /// not answer: `BindingsError::RpcTransportError`, not a read's error.
+    #[tokio::test]
+    async fn making_an_instance_over_an_unanswering_rpc_is_an_rpc_transport_error() {
+        let rpc = RpcClient::new("http://127.0.0.1:1".to_string());
+        let made = protocol_adapter(&rpc, Environment::Staging).await;
+        println!("{:?}", made.as_ref().map(|instance| instance.address()));
+        assert!(
+            matches!(made, Err(BindingsError::RpcTransportError(_))),
+            "{:?}",
+            made.map(|instance| instance.address())
+        );
+    }
+
     #[tokio::test]
     async fn the_initial_root_is_historical_without_a_marker() {
         let rpc = RpcClient::new("http://127.0.0.1:1".to_string());
