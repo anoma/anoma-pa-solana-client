@@ -46,11 +46,6 @@ use crate::submission::{
 /// read that needs more cannot be one read.
 pub const MAX_MULTIPLE_ACCOUNTS: usize = 100;
 
-/// The upload id the estimate's upload, when it has one, takes. Its account
-/// is the estimate's own: the read leaves it out, so the upload starts empty
-/// whatever the payer holds on the cluster under that id.
-const ESTIMATE_UPLOAD_ID: u64 = 0;
-
 /// The sysvars the runtime gives the settlement's programs, read with the
 /// settlement's accounts so they hold the same slot's values.
 const SYSVARS: [Pubkey; 7] = [
@@ -364,11 +359,19 @@ impl Submission {
     /// settlement's compute budget is reduced by the compute of one Groth16
     /// verification, measured on the cluster's verifier program, so a
     /// settlement whose verified proof would exhaust its budget fails here
-    /// too.
-    pub async fn estimate(&self, rpc: &RpcClient) -> Result<Estimate, SubmissionError> {
+    /// too. A settlement too large for one transaction is estimated through
+    /// the upload `upload_id` names, the one the payer will send it through
+    /// (`plan_settlement`'s): the settlement's compute depends on the
+    /// accounts it names. The read leaves that upload's account out, so the
+    /// estimate's upload starts empty whatever the payer holds under it.
+    pub async fn estimate(
+        &self,
+        rpc: &RpcClient,
+        upload_id: u64,
+    ) -> Result<Estimate, SubmissionError> {
         let pa_program = self.adapter.address;
         let payer = self.payer;
-        let upload = derive_tx_data_pda(&pa_program, &payer, ESTIMATE_UPLOAD_ID).0;
+        let upload = derive_tx_data_pda(&pa_program, &payer, upload_id).0;
         let (state_address, _) = derive_pa_state_pda(&pa_program);
         let selector = self.adapter.verifier.selector;
         let placeholder = &self.placeholder;
@@ -384,7 +387,7 @@ impl Submission {
                 &self.adapter.state,
                 self.adapter.verifier_program,
             ),
-            ESTIMATE_UPLOAD_ID,
+            upload_id,
             0,
         )?;
         let mut keys: BTreeSet<Pubkey> = SYSVARS
@@ -403,7 +406,7 @@ impl Submission {
             )?;
             let plan = plan_settlement(
                 self.request_with(placeholder, &state, verifier_program),
-                ESTIMATE_UPLOAD_ID,
+                upload_id,
                 clock.slot + TXDATA_EXPIRY_SLOTS_DEFAULT,
             )?;
             let needed: BTreeSet<Pubkey> = existing_accounts(&plan, &pa_program, &upload)
