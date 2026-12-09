@@ -274,22 +274,6 @@ pub fn risc_zero_verifier_selector_ix(pa_program: &Pubkey) -> Instruction {
     )
 }
 
-/// Build the PA's `migrate_state`: the owner `authority` brings the state
-/// account from the previous schema version to this build's.
-pub fn migrate_state_ix(pa_program: &Pubkey, authority: &Pubkey) -> Instruction {
-    instruction(
-        pa_program,
-        accounts::MigrateState {
-            authority: *authority,
-            pa_state: derive_pa_state_pda(pa_program).0,
-            event_authority: derive_event_authority_pda(pa_program).0,
-            program: *pa_program,
-        },
-        vec![],
-        args::MigrateState {},
-    )
-}
-
 /// Build the PA's `version`, which returns the program's version.
 pub fn version_ix(pa_program: &Pubkey) -> Instruction {
     instruction(pa_program, accounts::Version {}, vec![], args::Version {})
@@ -346,19 +330,14 @@ pub fn txdata_write_ix(
     )
 }
 
-/// Build a PA `txdata_close` instruction (reclaims rent from the upload PDA).
-pub fn txdata_close_ix(
-    pa_program: &Pubkey,
-    authority: &Pubkey,
-    refund: &Pubkey,
-    upload_id: u64,
-) -> Instruction {
+/// Build a PA `txdata_close` instruction: `authority` closes its upload
+/// `upload_id`, its rent going back to `authority`.
+pub fn txdata_close_ix(pa_program: &Pubkey, authority: &Pubkey, upload_id: u64) -> Instruction {
     instruction(
         pa_program,
         accounts::TxdataClose {
             tx_data: derive_tx_data_pda(pa_program, authority, upload_id).0,
             authority: *authority,
-            refund: *refund,
         },
         vec![],
         args::TxdataClose { upload_id },
@@ -388,27 +367,24 @@ pub fn txdata_extend_ix(
     )
 }
 
-/// Build a PA `txdata_close_expired` instruction: anyone (`payer`) closes
-/// `authority`'s expired upload `upload_id`, its rent going to `refund`.
+/// Build a PA `txdata_close_expired` instruction: anyone (`payer`, who
+/// signs and pays the fee) closes `authority`'s expired upload `upload_id`,
+/// its rent going back to `authority`.
 pub fn txdata_close_expired_ix(
     pa_program: &Pubkey,
     payer: &Pubkey,
-    refund: &Pubkey,
-    upload_id: u64,
     authority: &Pubkey,
+    upload_id: u64,
 ) -> Instruction {
     instruction(
         pa_program,
         accounts::TxdataCloseExpired {
             tx_data: derive_tx_data_pda(pa_program, authority, upload_id).0,
             payer: *payer,
-            refund: *refund,
-        },
-        vec![],
-        args::TxdataCloseExpired {
-            upload_id,
             authority: *authority,
         },
+        vec![],
+        args::TxdataCloseExpired { upload_id },
     )
 }
 
@@ -707,9 +683,9 @@ mod tests {
         .concat();
         let by_name = assert_matches_the_adapters_idl(&ix, "txdata_write", &args);
         assert_eq!(by_name("authority"), key(1), "txdata_write");
-        let ix = txdata_close_ix(&ID, &key(1), &key(2), 7);
+        let ix = txdata_close_ix(&ID, &key(1), 7);
         let by_name = assert_matches_the_adapters_idl(&ix, "txdata_close", &7u64.to_le_bytes());
-        assert_eq!(by_name("refund"), key(2));
+        assert_eq!(by_name("authority"), key(1), "txdata_close");
     }
 
     #[test]
@@ -811,11 +787,6 @@ mod tests {
             assert!(ix.accounts.is_empty(), "{name}");
         }
 
-        let ix = migrate_state_ix(&ID, &key(4));
-        let by_name = assert_matches_the_adapters_idl(&ix, "migrate_state", &[]);
-        assert_eq!(by_name("authority"), key(4));
-        assert_eq!(by_name("pa_state"), derive_pa_state_pda(&ID).0);
-
         let tx_data = derive_tx_data_pda(&ID, &key(1), 7).0;
         let ix = txdata_extend_ix(&ID, &key(1), 7, 900);
         let args = [&7u64.to_le_bytes()[..], &900u64.to_le_bytes()].concat();
@@ -823,11 +794,11 @@ mod tests {
         assert_eq!(by_name("tx_data"), tx_data);
         assert_eq!(by_name("authority"), key(1));
 
-        let ix = txdata_close_expired_ix(&ID, &key(2), &key(3), 7, &key(1));
-        let args = [&7u64.to_le_bytes()[..], &key(1).to_bytes()].concat();
-        let by_name = assert_matches_the_adapters_idl(&ix, "txdata_close_expired", &args);
+        let ix = txdata_close_expired_ix(&ID, &key(2), &key(1), 7);
+        let by_name =
+            assert_matches_the_adapters_idl(&ix, "txdata_close_expired", &7u64.to_le_bytes());
         assert_eq!(by_name("tx_data"), tx_data);
         assert_eq!(by_name("payer"), key(2));
-        assert_eq!(by_name("refund"), key(3));
+        assert_eq!(by_name("authority"), key(1));
     }
 }

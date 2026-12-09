@@ -241,11 +241,8 @@ mod tests {
                 "txdata_close_expired",
                 "tx_data",
                 &pa,
-                &[],
-                &[
-                    ("upload_id", upload_id.into()),
-                    ("authority", authority.to_string().into()),
-                ],
+                &[("authority", authority)],
+                &[("upload_id", upload_id.into())],
             )
         );
         assert_eq!(
