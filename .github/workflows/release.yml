@@ -1,0 +1,48 @@
+name: Release
+
+# A release tag (`bindings/vX.Y.Z`, RELEASE_CHECKLIST.md) gets a GitHub
+# release holding the npm package as `npm pack` makes it. The package is on
+# no registry: a consumer installs that tarball by its URL, which names the
+# release it pins.
+on:
+  push:
+    tags: ["bindings/v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  ts-package:
+    name: Attach the npm package
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ts/package-lock.json
+      - name: The tag names the package's version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "tag ${GITHUB_REF_NAME}, package ${version}"
+          test "${GITHUB_REF_NAME}" = "bindings/v${version}"
+      - name: npm ci
+        run: npm ci
+      - name: npm run build
+        run: npm run build
+      - name: npm pack
+        run: npm pack
+      - name: Attach the tarball to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tarball="anomaorg-pa-solana-client-$(node -p "require('./package.json').version").tgz"
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null; then
+            gh release upload "${GITHUB_REF_NAME}" "${tarball}"
+          else
+            gh release create "${GITHUB_REF_NAME}" "${tarball}" --title "${GITHUB_REF_NAME}" --notes "The npm package @anomaorg/pa-solana-client at ${GITHUB_REF_NAME}: install ${tarball} from this release."
+          fi
