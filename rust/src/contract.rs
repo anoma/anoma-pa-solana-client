@@ -278,11 +278,6 @@ impl<'a> ProtocolAdapterInstance<'a> {
         instructions::initialize_ix(&self.address, payer, initial_owner, verifier)
     }
 
-    /// `migrate_state`, by the owner `authority`.
-    pub fn migrate_state_ix(&self, authority: &Pubkey) -> Instruction {
-        instructions::migrate_state_ix(&self.address, authority)
-    }
-
     /// `pause`, by the owner `authority`.
     pub fn pause_ix(&self, authority: &Pubkey) -> Instruction {
         instructions::pause_ix(&self.address, authority)
@@ -394,27 +389,21 @@ impl<'a> ProtocolAdapterInstance<'a> {
         instructions::txdata_extend_ix(&self.address, authority, upload_id, new_expires_slot)
     }
 
-    /// `txdata_close` of `authority`'s upload `upload_id`, its rent going to
-    /// `refund`.
-    pub fn txdata_close_ix(
-        &self,
-        authority: &Pubkey,
-        refund: &Pubkey,
-        upload_id: u64,
-    ) -> Instruction {
-        instructions::txdata_close_ix(&self.address, authority, refund, upload_id)
+    /// `txdata_close` of `authority`'s upload `upload_id`, its rent going
+    /// back to `authority`.
+    pub fn txdata_close_ix(&self, authority: &Pubkey, upload_id: u64) -> Instruction {
+        instructions::txdata_close_ix(&self.address, authority, upload_id)
     }
 
-    /// `txdata_close_expired` of `authority`'s upload `upload_id`, by
-    /// `payer`, its rent going to `refund`.
+    /// `txdata_close_expired` of `authority`'s expired upload `upload_id`, by
+    /// anyone (`payer`), its rent going back to `authority`.
     pub fn txdata_close_expired_ix(
         &self,
         payer: &Pubkey,
-        refund: &Pubkey,
         authority: &Pubkey,
         upload_id: u64,
     ) -> Instruction {
-        instructions::txdata_close_expired_ix(&self.address, payer, refund, upload_id, authority)
+        instructions::txdata_close_expired_ix(&self.address, payer, authority, upload_id)
     }
 
     /// `execute(transaction)`, paid for by `payer`.
@@ -795,11 +784,6 @@ mod tests {
                 ),
             ),
             (
-                "migrate_state",
-                adapter.migrate_state_ix(&key(4)),
-                instructions::migrate_state_ix(&pa, &key(4)),
-            ),
-            (
                 "version",
                 adapter.version_ix(),
                 instructions::version_ix(&pa),
@@ -831,13 +815,13 @@ mod tests {
             ),
             (
                 "txdata_close",
-                adapter.txdata_close_ix(&key(1), &key(2), 7),
-                instructions::txdata_close_ix(&pa, &key(1), &key(2), 7),
+                adapter.txdata_close_ix(&key(1), 7),
+                instructions::txdata_close_ix(&pa, &key(1), 7),
             ),
             (
                 "txdata_close_expired",
-                adapter.txdata_close_expired_ix(&key(2), &key(3), &key(1), 7),
-                instructions::txdata_close_expired_ix(&pa, &key(2), &key(3), 7, &key(1)),
+                adapter.txdata_close_expired_ix(&key(2), &key(1), 7),
+                instructions::txdata_close_expired_ix(&pa, &key(2), &key(1), 7),
             ),
             (
                 "execute",

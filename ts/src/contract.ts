@@ -489,11 +489,6 @@ export class ProtocolAdapterInstance {
     );
   }
 
-  /** `migrate_state`, by the owner `authority`. */
-  migrateStateIx(authority: Address): Promise<Instruction> {
-    return this.instruction("migrate_state", { authority }, {});
-  }
-
   /** `pause`, by the owner `authority`. */
   pauseIx(authority: Address): Promise<Instruction> {
     return this.instruction("pause", { authority }, {});
@@ -594,26 +589,24 @@ export class ProtocolAdapterInstance {
     );
   }
 
-  /** `txdata_close` of `authority`'s upload `uploadId`, its rent going to `refund`. */
-  async txdataCloseIx(authority: Address, refund: Address, uploadId: bigint): Promise<Instruction> {
+  /** `txdata_close` of `authority`'s upload `uploadId`, its rent going back to `authority`. */
+  async txdataCloseIx(authority: Address, uploadId: bigint): Promise<Instruction> {
     return this.instruction(
       "txdata_close",
-      { tx_data: await this.txData(authority, uploadId), authority, refund },
+      { tx_data: await this.txData(authority, uploadId), authority },
       { upload_id: uploadId },
     );
   }
 
-  /** `txdata_close_expired` of `authority`'s upload `uploadId`, by `payer`, its rent going to `refund`. */
-  async txdataCloseExpiredIx(
-    payer: Address,
-    refund: Address,
-    authority: Address,
-    uploadId: bigint,
-  ): Promise<Instruction> {
+  /**
+   * `txdata_close_expired` of `authority`'s expired upload `uploadId`, by anyone (`payer`, who
+   * signs and pays the fee), its rent going back to `authority`.
+   */
+  async txdataCloseExpiredIx(payer: Address, authority: Address, uploadId: bigint): Promise<Instruction> {
     return this.instruction(
       "txdata_close_expired",
-      { tx_data: await this.txData(authority, uploadId), payer, refund },
-      { upload_id: uploadId, authority },
+      { tx_data: await this.txData(authority, uploadId), payer, authority },
+      { upload_id: uploadId },
     );
   }
 

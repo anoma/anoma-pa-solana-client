@@ -369,33 +369,6 @@
     {
       "accounts": [
         {
-          "address": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "address": "Fb88t17apPNxTw4BCCC85yvcybdCvaY41qGJYpWXyrsR",
-          "signer": false,
-          "writable": true
-        },
-        {
-          "address": "BaNhKDjFJTKQhS1To1XK8eApMSYBoMUNky6wKrf4RX5N",
-          "signer": false,
-          "writable": false
-        },
-        {
-          "address": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
-          "signer": false,
-          "writable": false
-        }
-      ],
-      "data_hex": "22bde2deda9c13d5",
-      "name": "migrate_state",
-      "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
-    },
-    {
-      "accounts": [
-        {
           "address": "Fb88t17apPNxTw4BCCC85yvcybdCvaY41qGJYpWXyrsR",
           "signer": false,
           "writable": false
@@ -486,11 +459,6 @@
         {
           "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
           "signer": true,
-          "writable": false
-        },
-        {
-          "address": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR",
-          "signer": false,
           "writable": true
         }
       ],
@@ -511,12 +479,12 @@
           "writable": false
         },
         {
-          "address": "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR",
+          "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
           "signer": false,
           "writable": true
         }
       ],
-      "data_hex": "eeef2226f954bf2107000000000000000101010101010101010101010101010101010101010101010101010101010101",
+      "data_hex": "eeef2226f954bf210700000000000000",
       "name": "txdata_close_expired",
       "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
     },
