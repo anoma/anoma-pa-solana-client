@@ -131,6 +131,10 @@ jobs:
         run: npm run build
       - name: npm run test
         run: npm run test
+      # What a consumer installs: the packed package, required from a
+      # CommonJS project and imported from an ES module one.
+      - name: A consumer loads the packed package
+        run: ./consumer-check.sh
 
   release-readiness:
     name: Release readiness (versions agree)
