@@ -165,7 +165,6 @@ fn instructions() -> Vec<(&'static str, Instruction)> {
             "risc_zero_verifier_selector",
             risc_zero_verifier_selector_ix(&pa),
         ),
-        ("migrate_state", migrate_state_ix(&pa, &key(4))),
         ("txdata_init", txdata_init_ix(&pa, &key(1), 7, 900, 500)),
         (
             "txdata_write",
@@ -176,10 +175,10 @@ fn instructions() -> Vec<(&'static str, Instruction)> {
             txdata_write_ix(&pa, &key(1), 7, 0, &large(TXDATA_CHUNK_SIZE)),
         ),
         ("txdata_extend", txdata_extend_ix(&pa, &key(1), 7, 900)),
-        ("txdata_close", txdata_close_ix(&pa, &key(1), &key(2), 7)),
+        ("txdata_close", txdata_close_ix(&pa, &key(1), 7)),
         (
             "txdata_close_expired",
-            txdata_close_expired_ix(&pa, &key(3), &key(2), 7, &key(1)),
+            txdata_close_expired_ix(&pa, &key(3), &key(1), 7),
         ),
         (
             "execute",

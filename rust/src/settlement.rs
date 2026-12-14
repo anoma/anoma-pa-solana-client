@@ -422,12 +422,7 @@ pub fn plan_settlement(
                     ))
                 })
                 .collect(),
-            close: upload_transaction(txdata_close_ix(
-                &s.pa_program,
-                &s.payer,
-                &s.payer,
-                upload_id,
-            )),
+            close: upload_transaction(txdata_close_ix(&s.pa_program, &s.payer, upload_id)),
         })
     };
     within_limits(&message)?;
@@ -753,7 +748,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             close,
-            upload_transaction(txdata_close_ix(&key(9), &key(8), &key(8), 7))
+            upload_transaction(txdata_close_ix(&key(9), &key(8), 7))
         );
     }
 
