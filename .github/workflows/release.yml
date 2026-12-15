@@ -44,5 +44,5 @@ jobs:
           if gh release view "${GITHUB_REF_NAME}" > /dev/null; then
             gh release upload "${GITHUB_REF_NAME}" "${tarball}"
           else
-            gh release create "${GITHUB_REF_NAME}" "${tarball}" --title "${GITHUB_REF_NAME}" --notes "The npm package @anomaorg/pa-solana-client at ${GITHUB_REF_NAME}: install ${tarball} from this release."
+            gh release create "${GITHUB_REF_NAME}" "${tarball}" --title "${GITHUB_REF_NAME}" --generate-notes --notes "The npm package @anomaorg/pa-solana-client at ${GITHUB_REF_NAME}: install ${tarball} from this release."
           fi

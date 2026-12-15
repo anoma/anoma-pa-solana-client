@@ -5,7 +5,7 @@ Release the Rust crate `anoma-pa-solana-client` and the npm package `@anomaorg/p
 The two packages go to different places:
 
 - The crate goes to crates.io at the release version.
-- The npm package goes to no registry. When you push the tag, the release workflow (`.github/workflows/release.yml`) runs `npm pack` and attaches the tarball to the GitHub release of the tag. Consumers install that tarball by its URL.
+- The npm package goes to no registry. When you push the tag, the release workflow (`.github/workflows/release.yml`) runs `npm pack` and attaches the tarball to the GitHub release of the tag. Consumers install that tarball by its URL. The workflow also writes the release notes: GitHub generates the list of the pull requests since the previous release, as for the releases of pa-evm.
 
 ## Steps
 
