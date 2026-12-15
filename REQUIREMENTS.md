@@ -248,7 +248,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
 ### 4.5 Documentation
 
 - Each exported function has a doc comment or TSDoc. It explains the purpose of the function and the PA invariant that the function enforces.
-- A `CHANGELOG.md` entry for each release, which names the PA changes that caused the release.
+- Release notes for each release, as pa-evm has. The release workflow writes them: GitHub generates the list of the pull requests that the release contains.
 
 ---
 
@@ -272,7 +272,7 @@ These items are **not** in this package, even if it is convenient to put them in
 3. **Regenerate.** Copy the adapter IDL at that commit to `rust/idls/protocol_adapter.json`. `declare_program!` generates the Rust bindings again from it. Review the hand-written items against the changed PA source.
 4. **Test.** Get a full CI pass: unit, round-trip and integration tests against the changed PA commit.
 5. **Tag.** Make a SemVer release. Increase the major version for changes that are incompatible on the wire.
-6. **Notify integrators.** Send a release notification to the maintainers of the backend, the frontend and the indexer. Include the changelog and a summary of the fields and values that changed.
+6. **Notify integrators.** Send a release notification to the maintainers of the backend, the frontend and the indexer. Include the link to the release notes and a summary of the fields and values that changed.
 
 Integrators update their dependency when they choose. The release of this package is the one event that coordinates the change. Thus integrators do not need to follow patches across many repositories and teams.
 
