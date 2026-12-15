@@ -1,14 +1,22 @@
 # IDL files
 
-Anchor IDL files of the `solana-protocol-adapter` programs. `protocol_adapter.json` and `verifier_router.json` are the files in the adapter commit recorded in `PA_COMMIT.txt` (`solana-pa-prototype/idl/protocol_adapter.json`, `solana-pa-prototype/idls/verifier_router.json`), byte for byte; the `idl_at_commit` test checks it. Anchor's `declare_program!` reads IDLs from this directory, an `idls/` directory beside the crate's manifest, so the crate builds wherever it is fetched.
+This directory holds the Anchor IDL files of the `solana-protocol-adapter` programs. Each file is a byte-for-byte copy of the same file in the adapter commit that `PA_COMMIT.txt` records. The `idl_at_commit` test checks this.
 
-Files:
+## Files and their source in the adapter repository
 
-- `protocol_adapter.json` — IDL for the PA Anchor program (production build).
-- `verifier_router.json` — IDL for the RISC Zero verifier router the adapter settles through.
+| File | Program | Source in the adapter commit |
+|------|---------|------------------------------|
+| `protocol_adapter.json` | The PA Anchor program (production build) | `solana-pa-prototype/idl/protocol_adapter.json` |
+| `verifier_router.json` | The RISC Zero verifier router that the adapter settles through | `solana-pa-prototype/idls/verifier_router.json` |
 
-Regenerated on every release. Consumed by:
+Copy both files again at each release.
 
-- The Rust crate, whose `declare_program!` generates `generated::protocol_adapter` and `generated::verifier_router` from them, and whose `build.rs` generates the adapter error's `TryFrom<u32>`.
-- The TS package, which copies `protocol_adapter.json` into itself (`ts/src/data/`) and decodes with `@anchor-lang/core`'s `BorshCoder` over it; its deployed test decodes the verifier router's entry with `verifier_router.json`.
-- External integrators that need event decoding without depending on a language package (e.g. the Elixir indexer consumes these directly).
+## Why the files are in `rust/idls/`
+
+Anchor's `declare_program!` reads IDLs from an `idls/` directory beside the manifest of the crate. Because the files are in the crate, the crate builds from any location where it is fetched.
+
+## Consumers of the files
+
+- The Rust crate. Its `declare_program!` generates `generated::protocol_adapter` and `generated::verifier_router` from the files. Its `build.rs` generates the `TryFrom<u32>` of the adapter error.
+- The TS package. It copies `protocol_adapter.json` into `ts/src/data/` and decodes with the `BorshCoder` of `@anchor-lang/core` over that file. Its deployed test decodes the entry of the verifier router with `verifier_router.json`.
+- External integrators that decode events and do not depend on a language package. For example, the Elixir indexer reads these files directly.
