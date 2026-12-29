@@ -16,7 +16,7 @@ use anoma_pa_solana_client::generated::protocol_adapter::types::{
     Transaction,
 };
 use anoma_pa_solana_client::generated::U256LeBytes;
-use anoma_pa_solana_client::*;
+use anoma_pa_solana_client::{constants::*, instructions::*, pda::*};
 use serde_json::{json, Value};
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
