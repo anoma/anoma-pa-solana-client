@@ -118,14 +118,8 @@ impl<'a> ProtocolAdapterInstance<'a> {
     async fn state(&self) -> Result<PAStateAccount> {
         let address = self.pa_state();
         let what = format!("the adapter's state {address}");
-        let account = self
-            .rpc
-            .get_account_with_commitment(&address, self.rpc.commitment())
-            .await
-            .map_err(transport_error(&what))?
-            .value
-            .ok_or(Error::AccountMissing { address })?;
-        decode_pa_state(&account.data).map_err(|e| Error::Decode {
+        let data = account_data(self.rpc, address, &what).await?;
+        decode_pa_state(&data).map_err(|e| Error::Decode {
             what,
             error: e.to_string(),
         })
@@ -461,19 +455,26 @@ fn is_logic_ref_denied(state: &PAStateAccount, logic_ref: &[u8; 32], consumed: b
     }
 }
 
+/// The data of the account at `address`, which must exist. `what` names it in
+/// an error.
+async fn account_data(rpc: &RpcClient, address: Pubkey, what: &str) -> Result<Vec<u8>> {
+    Ok(rpc
+        .get_account_with_commitment(&address, rpc.commitment())
+        .await
+        .map_err(transport_error(what))?
+        .value
+        .ok_or(Error::AccountMissing { address })?
+        .data)
+}
+
 /// The hash of the code `program` runs, as its `Upgraded` event and
 /// `solana-verify` give it: the SHA-256 of the executable, without the zero
 /// bytes that pad its account.
 pub async fn implementation_hash(rpc: &RpcClient, program: &Pubkey) -> Result<[u8; 32]> {
     let address = derive_program_data_address(program);
     let what = format!("the code of {program} in {address}");
-    let account = rpc
-        .get_account_with_commitment(&address, rpc.commitment())
-        .await
-        .map_err(transport_error(&what))?
-        .value
-        .ok_or(Error::AccountMissing { address })?;
-    executable_hash(&account.data).map_err(|error| Error::Decode {
+    let data = account_data(rpc, address, &what).await?;
+    executable_hash(&data).map_err(|error| Error::Decode {
         what,
         error: error.to_string(),
     })
