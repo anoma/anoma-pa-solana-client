@@ -56,8 +56,8 @@ risc0-zkvm = { version = "3.2.0", default-features = false, optional = true }
 
 # Submission (`rpc` feature): the adapter's state and the forwarders' accounts
 # read over an RPC, and the reads simulated there.
-# The RPC client's types are those of one major version of each Solana crate
-# below, and its minor versions move to later ones. So its minor version is held.
+# The RPC client's types are those of one major version of each Solana crate,
+# and its minor versions move to later ones. So its minor version is held.
 solana-rpc-client = { version = "~4.3.2", optional = true }
 solana-rpc-client-api = { version = "~4.3.2", optional = true }
 solana-signature = { version = "3", optional = true }
