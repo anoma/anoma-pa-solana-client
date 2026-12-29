@@ -25,6 +25,7 @@
   "scripts": {
     "copy-data": "mkdir -p src/data && cp ../rust/idls/protocol_adapter.json ../rust/deployments.json src/data/",
     "prepare": "npm run copy-data",
+    "prepack": "npm run build",
     "prebuild": "npm run copy-data",
     "build": "tsc",
     "pretsc": "npm run copy-data",
