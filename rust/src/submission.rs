@@ -342,9 +342,8 @@ impl Submission {
     /// with a placeholder of the proof's length (`placeholder_transaction`).
     pub fn proven_settlement_transaction_count(&self) -> Result<usize, SubmissionError> {
         // A plan's transactions depend on the transaction's length alone, and
-        // the upload id is fixed-width, so any proof of that
-        // length and any upload give them, as any blockhash gives a message's
-        // size.
+        // the upload id is fixed-width, so any proof of that length and any
+        // upload give them, as any blockhash gives a message's size.
         Ok(plan_settlement(self.request(&self.placeholder), 0)?.transaction_count())
     }
 }
