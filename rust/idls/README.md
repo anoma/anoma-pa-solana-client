@@ -19,4 +19,4 @@ Anchor's `declare_program!` reads IDLs from an `idls/` directory beside the mani
 
 - The Rust crate. Its `declare_program!` generates `generated::protocol_adapter` and `generated::verifier_router` from the files. Its `build.rs` generates the `TryFrom<u32>` of the adapter error.
 - The TS package. It copies `protocol_adapter.json` into `ts/src/data/` and decodes with the `BorshCoder` of `@anchor-lang/core` over that file. Its deployed test decodes the entry of the verifier router with `verifier_router.json`.
-- External integrators that decode events and do not depend on a language package. For example, the Elixir indexer reads these files directly.
+- External integrators that decode events and do not depend on a language package.

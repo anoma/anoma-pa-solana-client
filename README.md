@@ -21,7 +21,7 @@ This repository holds the client bindings for the Solana Protocol Adapter. It is
 
 - `anomapay-backend` (Rust) has a Cargo dependency on `rust/`.
 - `pay-interface-app` (TypeScript) has an npm dependency on `ts/`.
-- `galileo-indexer` (Elixir) reads `rust/idls/*.json` to decode events through its hosted indexing service.
+- An event indexer decodes the events with the adapter's IDL. It does not depend on the packages.
 
 ## Pairing check
 
