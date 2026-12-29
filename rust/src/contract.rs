@@ -2,8 +2,11 @@
 //! (`contract::protocol_adapter`): its reads under their EVM names, from its
 //! state and marker accounts, and its instructions, built for its address.
 
-use anchor::AnchorDeserialize;
+use anchor::prelude::ProgramData;
+use anchor::solana_program::bpf_loader_upgradeable::UpgradeableLoaderState;
+use anchor::{AccountDeserialize, AnchorDeserialize};
 use base64::Engine;
+use sha2::{Digest, Sha256};
 use solana_instruction::Instruction;
 use solana_message::{Hash, Message, VersionedMessage};
 use solana_pubkey::Pubkey;
@@ -24,7 +27,8 @@ use crate::generated::protocol_adapter::types::{DeniedLogicRef, Transaction};
 use crate::instructions::{self, SettlementAccounts};
 use crate::merkle::{hash_two, PADDING_LEAF};
 use crate::pda::{
-    derive_nullifier_pda, derive_pa_state_pda, derive_root_marker_pda, AdapterVerifier,
+    derive_nullifier_pda, derive_pa_state_pda, derive_program_data_address, derive_root_marker_pda,
+    AdapterVerifier,
 };
 
 /// Why a read of an instance failed, as alloy's `contract::Error` for the
@@ -267,6 +271,13 @@ impl<'a> ProtocolAdapterInstance<'a> {
         Ok(self.state().await?.owner)
     }
 
+    /// `getImplementation()`: the code the adapter runs, named by its hash
+    /// ([`implementation_hash`]). An upgrade replaces the code in place, so
+    /// it has no address of its own.
+    pub async fn get_implementation(&self) -> Result<[u8; 32]> {
+        implementation_hash(self.rpc, &self.address).await
+    }
+
     /// `initialize`, with `payer` the program's upgrade authority and
     /// `verifier` the build's (`verifier`).
     pub fn initialize_ix(
@@ -448,6 +459,40 @@ fn is_logic_ref_denied(state: &PAStateAccount, logic_ref: &[u8; 32], consumed: b
     } else {
         state.denied_created_logic_refs.contains(logic_ref)
     }
+}
+
+/// The hash of the code `program` runs, as its `Upgraded` event and
+/// `solana-verify` give it: the SHA-256 of the executable, without the zero
+/// bytes that pad its account.
+pub async fn implementation_hash(rpc: &RpcClient, program: &Pubkey) -> Result<[u8; 32]> {
+    let address = derive_program_data_address(program);
+    let what = format!("the code of {program} in {address}");
+    let account = rpc
+        .get_account_with_commitment(&address, rpc.commitment())
+        .await
+        .map_err(transport_error(&what))?
+        .value
+        .ok_or(Error::AccountMissing { address })?;
+    executable_hash(&account.data).map_err(|error| Error::Decode {
+        what,
+        error: error.to_string(),
+    })
+}
+
+/// [`implementation_hash`] of the program whose ProgramData account holds
+/// `program_data`.
+fn executable_hash(program_data: &[u8]) -> anchor::Result<[u8; 32]> {
+    ProgramData::try_deserialize(&mut &program_data[..])?;
+    // The loader keeps the code after the metadata's full size, also when
+    // the program has no upgrade authority and the metadata is shorter.
+    let code = program_data
+        .get(UpgradeableLoaderState::size_of_programdata_metadata()..)
+        .unwrap_or_default();
+    let end = code
+        .iter()
+        .rposition(|&byte| byte != 0)
+        .map_or(0, |i| i + 1);
+    Ok(Sha256::digest(&code[..end]).into())
 }
 
 /// What the view `ix` of `program` returns, simulated over `rpc` with
@@ -633,6 +678,38 @@ mod tests {
             roots[MAX_TREE_DEPTH],
             hash_two(&zeros[MAX_TREE_DEPTH - 1], &zeros[MAX_TREE_DEPTH - 1])
         );
+    }
+
+    #[test]
+    fn the_implementation_is_the_hash_of_the_code_without_its_padding() {
+        let code = [0x7f, b'E', b'L', b'F', 0, 0, 9, 1];
+        for authority in [None, Some(key(1))] {
+            let mut account = bincode::serialize(&UpgradeableLoaderState::ProgramData {
+                slot: 7,
+                upgrade_authority_address: authority,
+            })
+            .unwrap();
+            account.resize(UpgradeableLoaderState::size_of_programdata_metadata(), 0);
+            account.extend(code);
+            account.extend([0; 100]);
+            let hash = executable_hash(&account).unwrap();
+            assert_eq!(
+                hash,
+                <[u8; 32]>::from(Sha256::digest(code)),
+                "{authority:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_account_that_is_not_program_data_has_no_implementation() {
+        let buffer = bincode::serialize(&UpgradeableLoaderState::Buffer {
+            authority_address: Some(key(1)),
+        })
+        .unwrap();
+        for account in [&buffer[..], &[]] {
+            assert!(executable_hash(account).is_err(), "{account:?}");
+        }
     }
 
     #[test]
