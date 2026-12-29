@@ -68,7 +68,6 @@ litesvm = { version = "0.18.2", features = ["precompiles"], optional = true }
 agave-feature-set = { version = "4.3.2", optional = true }
 solana-program-runtime = { version = "4.3.2", optional = true }
 solana-account = { version = "4", optional = true }
-solana-clock = { version = "3", features = ["serde"], optional = true }
 solana-feature-gate-interface = { version = "4", features = ["serde"], optional = true }
 # Runs the local SVM off the async runtime's workers.
 tokio = { version = "1", features = ["rt"], optional = true }
@@ -155,7 +154,6 @@ estimate = [
   "dep:agave-feature-set",
   "dep:solana-program-runtime",
   "dep:solana-account",
-  "dep:solana-clock",
   "dep:solana-feature-gate-interface",
   "dep:tokio",
 ]

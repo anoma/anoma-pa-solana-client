@@ -26,9 +26,6 @@ export const MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES = 64 * 1024 * 1024;
 /** Chunk size for `txdata_write` instructions: the largest whose write transaction fits a v1 transaction. */
 export const TXDATA_CHUNK_SIZE = 3856;
 
-/** Default expiry window (in slots) for a `tx_data` upload PDA. */
-export const TXDATA_EXPIRY_SLOTS_DEFAULT = 300n;
-
 /**
  * The depth of the deepest commitment tree, as the adapter's: the one holding
  * 2^32 leaves, since the leaf that fills the depth-32 tree grows it.

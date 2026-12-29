@@ -357,13 +357,11 @@ fn within_limits(message: &v1::Message) -> Result<(), PlanError> {
 /// accounts than a transaction locks, or is too large even with the
 /// adapter's transaction uploaded, is refused.
 ///
-/// `upload_id` tells the payer's concurrent uploads apart, and
-/// `expires_slot` is the slot after which the upload may be reclaimed; both
-/// are used only when the transaction is uploaded.
+/// `upload_id` tells the payer's concurrent uploads apart, and is used only
+/// when the transaction is uploaded.
 pub fn plan_settlement(
     request: SettlementRequest<'_>,
     upload_id: u64,
-    expires_slot: u64,
 ) -> Result<SettlementPlan, PlanError> {
     let s = settling(request)?;
     let mut instructions = s.preceding;
@@ -407,7 +405,6 @@ pub fn plan_settlement(
                 &s.payer,
                 upload_id,
                 input.len() as u32,
-                expires_slot,
             )),
             writes: input
                 .chunks(TXDATA_CHUNK_SIZE)
@@ -461,8 +458,6 @@ pub(crate) mod tests {
             next_index: tree.next_index,
             current_depth: tree.current_depth,
             frontier: tree.frontier,
-            min_expiry_slots: 10,
-            max_expiry_slots: 1000,
             denied_consumed_logic_refs: vec![],
             denied_created_logic_refs: vec![],
         }
@@ -570,7 +565,7 @@ pub(crate) mod tests {
     /// but a `padding`-byte delta proof.
     fn inline_size(state: &PAStateAccount, padding: usize) -> usize {
         let tx = transaction(&[], &[], padding);
-        let plan = plan_settlement(request(state, &tx, vec![]), 7, 500).unwrap();
+        let plan = plan_settlement(request(state, &tx, vec![]), 7).unwrap();
         assert!(plan.upload.is_none(), "{padding} bytes of padding upload");
         transaction_size(&plan.execute.message(&key(8), Hash::default()).unwrap())
     }
@@ -607,8 +602,7 @@ pub(crate) mod tests {
         // The same remaining accounts whether the transaction is inline or uploaded.
         for padding in [5, v1::MAX_TRANSACTION_SIZE] {
             let tx = transaction(&consumed, &[], padding);
-            let plan =
-                plan_settlement(request(&state, &tx, vec![segment.clone()]), 7, 500).unwrap();
+            let plan = plan_settlement(request(&state, &tx, vec![segment.clone()]), 7).unwrap();
             let (execute, named) = execute_instruction(&plan);
             assert_eq!(
                 execute.accounts[named..],
@@ -622,7 +616,7 @@ pub(crate) mod tests {
     fn a_settlement_that_creates_commitments_names_the_marker_of_the_root_it_produces() {
         let state = state_with(&[[3; 32]]);
         let tx = transaction(&[], &[[5; 32], [6; 32]], 5);
-        let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
+        let plan = plan_settlement(request(&state, &tx, vec![]), 7).unwrap();
         let expected_root = CommitmentTreeState::over(&[[3; 32], [5; 32], [6; 32]])
             .unwrap()
             .root;
@@ -634,7 +628,7 @@ pub(crate) mod tests {
         assert_eq!(execute.accounts[3], AccountMeta::new(marker, false));
 
         let nothing = transaction(&[], &[], 5);
-        let none = plan_settlement(request(&state, &nothing, vec![]), 7, 500).unwrap();
+        let none = plan_settlement(request(&state, &nothing, vec![]), 7).unwrap();
         assert_eq!(none.new_root, None);
         // Anchor marks an absent optional account by the program's own address.
         let (execute, _) = execute_instruction(&none);
@@ -651,7 +645,7 @@ pub(crate) mod tests {
         let tx = transaction(&[], &[], 5);
         let mut req = request(&state, &tx, vec![]);
         req.accounts.preceding = vec![preceding.clone()];
-        let plan = plan_settlement(req, 7, 500).unwrap();
+        let plan = plan_settlement(req, 7).unwrap();
         assert!(plan.upload.is_none(), "a small transaction uploads");
         assert_eq!(plan.transaction_count(), 1);
         assert_eq!(plan.execute.config, SETTLE_TRANSACTION_CONFIG);
@@ -679,7 +673,7 @@ pub(crate) mod tests {
         let largest = v1::MAX_TRANSACTION_SIZE - inline_size(&state, 0);
         assert_eq!(inline_size(&state, largest), v1::MAX_TRANSACTION_SIZE);
         let tx = transaction(&[], &[], largest + 1);
-        let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
+        let plan = plan_settlement(request(&state, &tx, vec![]), 7).unwrap();
         assert!(
             plan.upload.is_some(),
             "a transaction one byte over the inline limit is uploaded"
@@ -698,7 +692,7 @@ pub(crate) mod tests {
         let preceding = Instruction::new_with_bytes(key(30), b"check", vec![]);
         let mut req = request(&state, &tx, vec![]);
         req.accounts.preceding = vec![preceding.clone()];
-        let plan = plan_settlement(req, 7, 500).unwrap();
+        let plan = plan_settlement(req, 7).unwrap();
         // The init, three writes, the settlement and the close.
         assert_eq!(plan.transaction_count(), 6);
         let Some(Upload {
@@ -716,7 +710,7 @@ pub(crate) mod tests {
         let (tx_data, _) = derive_tx_data_pda(&key(9), &key(8), 7);
         assert_eq!(
             init,
-            upload_transaction(txdata_init_ix(&key(9), &key(8), 7, input.len() as u32, 500))
+            upload_transaction(txdata_init_ix(&key(9), &key(8), 7, input.len() as u32))
         );
         // Two full chunks, then the 5-byte rest.
         let c = TXDATA_CHUNK_SIZE;
@@ -767,7 +761,7 @@ pub(crate) mod tests {
     fn a_settlement_naming_more_accounts_than_a_transaction_locks_is_refused() {
         let state = state_with(&[]);
         let tx = consuming(&nullifiers(usize::from(v1::MAX_ADDRESSES)), 5);
-        let result = plan_settlement(request(&state, &tx, vec![]), 7, 500);
+        let result = plan_settlement(request(&state, &tx, vec![]), 7);
         assert!(
             matches!(result, Err(PlanError::TooManyAccounts { accounts }) if accounts > usize::from(v1::MAX_ADDRESSES)),
             "{}",
@@ -783,7 +777,7 @@ pub(crate) mod tests {
         let uploaded = |n: usize| consuming(&nullifiers(n), v1::MAX_TRANSACTION_SIZE);
         let accounts = |n: usize| {
             let tx = uploaded(n);
-            let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
+            let plan = plan_settlement(request(&state, &tx, vec![]), 7).unwrap();
             assert!(plan.upload.is_some(), "{n} nullifiers settle inline");
             plan.execute
                 .message(&key(8), Hash::default())
@@ -796,7 +790,7 @@ pub(crate) mod tests {
         let n = usize::from(v1::MAX_ADDRESSES) - accounts(0);
         assert_eq!(accounts(n), usize::from(v1::MAX_ADDRESSES));
         let tx = uploaded(n + 1);
-        let result = plan_settlement(request(&state, &tx, vec![]), 7, 500);
+        let result = plan_settlement(request(&state, &tx, vec![]), 7);
         assert!(
             matches!(result, Err(PlanError::TooManyAccounts { accounts }) if accounts == usize::from(v1::MAX_ADDRESSES) + 1),
             "an upload whose settlement names {} accounts is planned: {}",
@@ -816,7 +810,7 @@ pub(crate) mod tests {
             &vec![0u8; v1::MAX_TRANSACTION_SIZE],
             vec![],
         )];
-        let result = plan_settlement(req, 7, 500);
+        let result = plan_settlement(req, 7);
         assert!(
             matches!(result, Err(PlanError::TooLarge { bytes }) if bytes > v1::MAX_TRANSACTION_SIZE),
             "a settlement transaction over {} bytes is planned: {}",
@@ -843,7 +837,7 @@ pub(crate) mod tests {
     fn the_transaction_size_is_the_serialized_message_and_its_signatures() {
         let state = state_with(&[]);
         let tx = transaction(&[], &[], 5);
-        let plan = plan_settlement(request(&state, &tx, vec![]), 7, 500).unwrap();
+        let plan = plan_settlement(request(&state, &tx, vec![]), 7).unwrap();
         let message = plan.execute.message(&key(8), Hash::default()).unwrap();
         assert_eq!(
             transaction_size(&message),

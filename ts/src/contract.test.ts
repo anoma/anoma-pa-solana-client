@@ -216,7 +216,6 @@ const settlement = (newRootMarker: Address | null, remaining: boolean): Settleme
       ]
     : [],
 });
-const U64_MAX = 2n ** 64n - 1n;
 /** `n` bytes of the value `v`. */
 const filled = (n: number, v: number) => new Uint8Array(n).fill(v);
 /** The integer of 32 bytes `v`, as the Rust fixture's `U256LeBytes([v; 32])`. */
@@ -293,18 +292,16 @@ describe("ProtocolAdapterInstance's builders, against the Rust crate's", () => {
     ["set_kind_tree_root", () => adapter.setKindTreeRootIx(key(4), new Uint8Array(32).fill(7))],
     ["transfer_ownership", () => adapter.transferOwnershipIx(key(4), key(5))],
     ["renounce_ownership", () => adapter.renounceOwnershipIx(key(4))],
-    ["update_expiry_config", () => adapter.updateExpiryConfigIx(key(4), 100n, U64_MAX)],
+    ["migrate_state", () => adapter.migrateStateIx(key(4))],
     ["upgrade", () => adapter.upgradeIx(key(4), key(6), key(7))],
     ["risc_zero_verifier_paused", () => adapter.riscZeroVerifierPausedIx({ router: key(3), selector: MOCK_SELECTOR })],
     ["version", () => adapter.versionIx()],
     ["risc_zero_verifier_router", () => adapter.riscZeroVerifierRouterIx()],
     ["risc_zero_verifier_selector", () => adapter.riscZeroVerifierSelectorIx()],
-    ["txdata_init", () => adapter.txdataInitIx(key(1), 7n, 900, 500n)],
+    ["txdata_init", () => adapter.txdataInitIx(key(1), 7n, 900)],
     ["txdata_write", () => adapter.txdataWriteIx(key(1), 7n, 3856, Uint8Array.from([1, 2, 3, 4, 5]))],
     ["txdata_write_large", () => adapter.txdataWriteIx(key(1), 7n, 0, large(TXDATA_CHUNK_SIZE))],
-    ["txdata_extend", () => adapter.txdataExtendIx(key(1), 7n, 900n)],
     ["txdata_close", () => adapter.txdataCloseIx(key(1), 7n)],
-    ["txdata_close_expired", () => adapter.txdataCloseExpiredIx(key(3), key(1), 7n)],
     ["execute", () => adapter.executeIx(key(1), transaction(8), settlement(key(10), true))],
     ["execute_no_marker", () => adapter.executeIx(key(1), transaction(8), settlement(null, false))],
     ["execute_large", () => adapter.executeIx(key(1), transaction(1500), settlement(key(10), true))],

@@ -68,15 +68,13 @@ The package builds each instruction of the adapter IDL:
 - `initialize`. The deployer, as the upgrade authority of the program, sets the owner. An `AdapterVerifier` gives the entry of the router for the verifier of the build. `initialize` reads that entry to refuse a paused verifier.
 - `txdata_init`
 - `txdata_write`. It writes in chunks, and this package ships the constant of the chunk size.
-- `txdata_extend`
 - `txdata_close`
-- `txdata_close_expired`
 - `execute`. This is `execute(transaction)` of pa-evm, with the transaction in the instruction itself.
 - `execute_from_txdata`
 - `pause`, `unpause`
 - `deny_logic_refs`, `set_kind_tree_root`
 - `transfer_ownership`, `renounce_ownership`
-- `update_expiry_config`
+- `migrate_state`. The owner runs it once, directly after an upgrade that changes the layout of the state account.
 - `upgrade`
 - the reads `risc_zero_verifier_paused`, `risc_zero_verifier_router`, `risc_zero_verifier_selector` and `version`
 

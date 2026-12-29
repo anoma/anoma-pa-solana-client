@@ -187,25 +187,20 @@ pub fn renounce_ownership_ix(pa_program: &Pubkey, authority: &Pubkey) -> Instruc
     )
 }
 
-/// Build the PA's `update_expiry_config`: the owner `authority` sets the
-/// bounds of an upload's expiry.
-pub fn update_expiry_config_ix(
-    pa_program: &Pubkey,
-    authority: &Pubkey,
-    new_min_expiry_slots: u64,
-    new_max_expiry_slots: u64,
-) -> Instruction {
+/// Build the PA's `migrate_state`: the owner `authority` brings the state
+/// account from the previous schema version to the program's, once, right
+/// after an upgrade that changes the layout.
+pub fn migrate_state_ix(pa_program: &Pubkey, authority: &Pubkey) -> Instruction {
     instruction(
         pa_program,
-        accounts::UpdateExpiryConfig {
-            pa_state: derive_pa_state_pda(pa_program).0,
+        accounts::MigrateState {
             authority: *authority,
+            pa_state: derive_pa_state_pda(pa_program).0,
+            event_authority: derive_event_authority_pda(pa_program).0,
+            program: *pa_program,
         },
         vec![],
-        args::UpdateExpiryConfig {
-            new_min_expiry_slots,
-            new_max_expiry_slots,
-        },
+        args::MigrateState {},
     )
 }
 
@@ -285,12 +280,10 @@ pub fn txdata_init_ix(
     authority: &Pubkey,
     upload_id: u64,
     capacity: u32,
-    expires_slot: u64,
 ) -> Instruction {
     instruction(
         pa_program,
         accounts::TxdataInit {
-            pa_state: derive_pa_state_pda(pa_program).0,
             tx_data: derive_tx_data_pda(pa_program, authority, upload_id).0,
             authority: *authority,
             system_program: system_program::id(),
@@ -299,7 +292,6 @@ pub fn txdata_init_ix(
         args::TxdataInit {
             upload_id,
             capacity,
-            expires_slot,
         },
     )
 }
@@ -341,50 +333,6 @@ pub fn txdata_close_ix(pa_program: &Pubkey, authority: &Pubkey, upload_id: u64) 
         },
         vec![],
         args::TxdataClose { upload_id },
-    )
-}
-
-/// Build a PA `txdata_extend` instruction: `authority` moves its upload's
-/// expiry to `new_expires_slot`.
-pub fn txdata_extend_ix(
-    pa_program: &Pubkey,
-    authority: &Pubkey,
-    upload_id: u64,
-    new_expires_slot: u64,
-) -> Instruction {
-    instruction(
-        pa_program,
-        accounts::TxdataExtend {
-            pa_state: derive_pa_state_pda(pa_program).0,
-            tx_data: derive_tx_data_pda(pa_program, authority, upload_id).0,
-            authority: *authority,
-        },
-        vec![],
-        args::TxdataExtend {
-            upload_id,
-            new_expires_slot,
-        },
-    )
-}
-
-/// Build a PA `txdata_close_expired` instruction: anyone (`payer`, who
-/// signs and pays the fee) closes `authority`'s expired upload `upload_id`,
-/// its rent going back to `authority`.
-pub fn txdata_close_expired_ix(
-    pa_program: &Pubkey,
-    payer: &Pubkey,
-    authority: &Pubkey,
-    upload_id: u64,
-) -> Instruction {
-    instruction(
-        pa_program,
-        accounts::TxdataCloseExpired {
-            tx_data: derive_tx_data_pda(pa_program, authority, upload_id).0,
-            payer: *payer,
-            authority: *authority,
-        },
-        vec![],
-        args::TxdataCloseExpired { upload_id },
     )
 }
 
@@ -664,13 +612,8 @@ mod tests {
             assert_matches_the_adapters_idl(&ix, "execute_from_txdata", &7u64.to_le_bytes());
         assert_eq!(by_name("tx_data"), tx_data(&ID));
         assert_eq!(by_name("new_root_marker"), ID);
-        let ix = txdata_init_ix(&ID, &key(1), 7, 900, 500);
-        let args = [
-            &7u64.to_le_bytes()[..],
-            &900u32.to_le_bytes(),
-            &500u64.to_le_bytes(),
-        ]
-        .concat();
+        let ix = txdata_init_ix(&ID, &key(1), 7, 900);
+        let args = [&7u64.to_le_bytes()[..], &900u32.to_le_bytes()].concat();
         let by_name = assert_matches_the_adapters_idl(&ix, "txdata_init", &args);
         assert_eq!(by_name("authority"), key(1), "txdata_init");
         let ix = txdata_write_ix(&ID, &key(1), 7, 3856, &[1, 2, 3, 4, 5]);
@@ -761,9 +704,8 @@ mod tests {
 
     #[test]
     fn the_remaining_instructions_match_the_adapters_idl() {
-        let ix = update_expiry_config_ix(&ID, &key(4), 100, 200);
-        let args = [&100u64.to_le_bytes()[..], &200u64.to_le_bytes()].concat();
-        let by_name = assert_matches_the_adapters_idl(&ix, "update_expiry_config", &args);
+        let ix = migrate_state_ix(&ID, &key(4));
+        let by_name = assert_matches_the_adapters_idl(&ix, "migrate_state", &[]);
         assert_eq!(by_name("authority"), key(4));
 
         let entry = idl_verifier().entry();
@@ -786,19 +728,5 @@ mod tests {
             let _ = assert_matches_the_adapters_idl(&ix, name, &[]);
             assert!(ix.accounts.is_empty(), "{name}");
         }
-
-        let tx_data = derive_tx_data_pda(&ID, &key(1), 7).0;
-        let ix = txdata_extend_ix(&ID, &key(1), 7, 900);
-        let args = [&7u64.to_le_bytes()[..], &900u64.to_le_bytes()].concat();
-        let by_name = assert_matches_the_adapters_idl(&ix, "txdata_extend", &args);
-        assert_eq!(by_name("tx_data"), tx_data);
-        assert_eq!(by_name("authority"), key(1));
-
-        let ix = txdata_close_expired_ix(&ID, &key(2), &key(1), 7);
-        let by_name =
-            assert_matches_the_adapters_idl(&ix, "txdata_close_expired", &7u64.to_le_bytes());
-        assert_eq!(by_name("tx_data"), tx_data);
-        assert_eq!(by_name("payer"), key(2));
-        assert_eq!(by_name("authority"), key(1));
     }
 }

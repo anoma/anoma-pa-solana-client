@@ -27,10 +27,6 @@ pub const MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES: u32 = 64 * 1024 * 1024;
 /// transaction fits a v1 transaction (`v1::MAX_TRANSACTION_SIZE`, 4,096 bytes).
 pub const TXDATA_CHUNK_SIZE: usize = 3856;
 
-/// Default expiry window (in slots) for a `tx_data` upload PDA. Roughly 2 minutes
-/// at current Solana slot times.
-pub const TXDATA_EXPIRY_SLOTS_DEFAULT: u64 = 300;
-
 /// The depth of the deepest commitment tree, as the adapter's: the one
 /// holding `MAX_LEAF_COUNT` leaves, since the leaf that fills the depth-32
 /// tree grows it.
