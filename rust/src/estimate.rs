@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use agave_feature_set::{FeatureSet, FEATURE_NAMES};
+use anchor::Discriminator;
 use base64::Engine;
 use litesvm::types::FailedTransactionMetadata;
 use litesvm::LiteSVM;
@@ -31,6 +32,7 @@ use solana_transaction_error::TransactionError;
 
 use crate::constants::{MOCK_SELECTOR, SETTLE_COMPUTE_UNIT_LIMIT, TXDATA_EXPIRY_SLOTS_DEFAULT};
 use crate::conversion::mock_seal;
+use crate::generated::verifier_router::client::args::Verify;
 use crate::pda::{
     derive_pa_state_pda, derive_program_data_address, derive_root_marker_pda, derive_tx_data_pda,
 };
@@ -103,10 +105,6 @@ static GROTH16_MEASUREMENTS: LazyLock<Vec<Groth16Measurement>> = LazyLock::new(|
         .expect("the Groth16 measurements are JSON")
 });
 
-/// The discriminator of the verify instruction, which every verifier the
-/// router dispatches to shares.
-const VERIFY_DISCRIMINATOR: [u8; 8] = [0x85, 0xa1, 0x8d, 0x30, 0x78, 0xc6, 0x58, 0x96];
-
 /// The verify instruction the mock verifier accepts, for the mock selector:
 /// the mock seal's proof of the receipt claim of a zero image id and journal
 /// digest.
@@ -114,7 +112,8 @@ fn mock_verification() -> Vec<u8> {
     let (image_id, journal_digest) = (Digest::ZERO, Digest::ZERO);
     let claim = ReceiptClaim::ok(image_id, MaybePruned::Pruned(journal_digest)).digest();
     [
-        VERIFY_DISCRIMINATOR.as_slice(),
+        // Every verifier the router dispatches to shares the router's own.
+        Verify::DISCRIMINATOR,
         // The seal without its selector: the proof.
         &mock_seal(claim)[4..],
         image_id.as_bytes(),
@@ -511,7 +510,7 @@ mod tests {
             // discriminator, proof, image id, journal digest
             let data = verification_measurement(selector).unwrap();
             assert_eq!(data.len(), 8 + 256 + 32 + 32);
-            assert_eq!(data[..8], VERIFY_DISCRIMINATOR);
+            assert_eq!(&data[..8], Verify::DISCRIMINATOR);
         }
         assert!(matches!(
             verification_measurement([0; 4]),
