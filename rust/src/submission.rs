@@ -331,18 +331,10 @@ impl Submission {
 
     /// The settlement of the transaction, which must be proven: in one
     /// transaction when it fits, otherwise its data uploaded under
-    /// `upload_id`, an upload that expires at `expires_slot`.
-    pub fn plan_settlement(
-        &self,
-        upload_id: u64,
-        expires_slot: u64,
-    ) -> Result<SettlementPlan, SubmissionError> {
+    /// `upload_id`.
+    pub fn plan_settlement(&self, upload_id: u64) -> Result<SettlementPlan, SubmissionError> {
         let transaction = types::Transaction::try_from(&self.transaction)?;
-        Ok(plan_settlement(
-            self.request(&transaction),
-            upload_id,
-            expires_slot,
-        )?)
+        Ok(plan_settlement(self.request(&transaction), upload_id)?)
     }
 
     /// How many transactions the settlement of the transaction sends once it
@@ -350,10 +342,9 @@ impl Submission {
     /// with a placeholder of the proof's length (`placeholder_transaction`).
     pub fn proven_settlement_transaction_count(&self) -> Result<usize, SubmissionError> {
         // A plan's transactions depend on the transaction's length alone, and
-        // the upload id and expiry slot are fixed-width, so any proof of that
-        // length and any upload give them, as any blockhash gives a message's
-        // size.
-        Ok(plan_settlement(self.request(&self.placeholder), 0, 0)?.transaction_count())
+        // the upload id is fixed-width, so any proof of that length and any
+        // upload give them, as any blockhash gives a message's size.
+        Ok(plan_settlement(self.request(&self.placeholder), 0)?.transaction_count())
     }
 }
 
@@ -466,7 +457,7 @@ mod tests {
 
             let plan = submission_of(proven)
                 .await
-                .plan_settlement(7, 500)
+                .plan_settlement(7)
                 .expect("the proven settlement plans");
             assert_eq!(
                 plan.upload.is_some(),

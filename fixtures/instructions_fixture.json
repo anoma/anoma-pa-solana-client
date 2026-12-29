@@ -255,18 +255,28 @@
     {
       "accounts": [
         {
+          "address": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq",
+          "signer": true,
+          "writable": false
+        },
+        {
           "address": "Fb88t17apPNxTw4BCCC85yvcybdCvaY41qGJYpWXyrsR",
           "signer": false,
           "writable": true
         },
         {
-          "address": "GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq",
-          "signer": true,
+          "address": "BaNhKDjFJTKQhS1To1XK8eApMSYBoMUNky6wKrf4RX5N",
+          "signer": false,
+          "writable": false
+        },
+        {
+          "address": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+          "signer": false,
           "writable": false
         }
       ],
-      "data_hex": "e3f480e4fbf7a1ac6400000000000000ffffffffffffffff",
-      "name": "update_expiry_config",
+      "data_hex": "22bde2deda9c13d5",
+      "name": "migrate_state",
       "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
     },
     {
@@ -369,11 +379,6 @@
     {
       "accounts": [
         {
-          "address": "Fb88t17apPNxTw4BCCC85yvcybdCvaY41qGJYpWXyrsR",
-          "signer": false,
-          "writable": false
-        },
-        {
           "address": "DxJbRZapfMrinq8ofVVdfJZ3nmSG277N6wVwnbHdCzMK",
           "signer": false,
           "writable": true
@@ -389,7 +394,7 @@
           "writable": false
         }
       ],
-      "data_hex": "94ddddfb41d96ac7070000000000000084030000f401000000000000",
+      "data_hex": "94ddddfb41d96ac7070000000000000084030000",
       "name": "txdata_init",
       "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
     },
@@ -430,28 +435,6 @@
     {
       "accounts": [
         {
-          "address": "Fb88t17apPNxTw4BCCC85yvcybdCvaY41qGJYpWXyrsR",
-          "signer": false,
-          "writable": false
-        },
-        {
-          "address": "DxJbRZapfMrinq8ofVVdfJZ3nmSG277N6wVwnbHdCzMK",
-          "signer": false,
-          "writable": true
-        },
-        {
-          "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
-          "signer": true,
-          "writable": false
-        }
-      ],
-      "data_hex": "3944de9cbdf414f107000000000000008403000000000000",
-      "name": "txdata_extend",
-      "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
-    },
-    {
-      "accounts": [
-        {
           "address": "DxJbRZapfMrinq8ofVVdfJZ3nmSG277N6wVwnbHdCzMK",
           "signer": false,
           "writable": true
@@ -464,28 +447,6 @@
       ],
       "data_hex": "a518a5860e0a6bac0700000000000000",
       "name": "txdata_close",
-      "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
-    },
-    {
-      "accounts": [
-        {
-          "address": "DxJbRZapfMrinq8ofVVdfJZ3nmSG277N6wVwnbHdCzMK",
-          "signer": false,
-          "writable": true
-        },
-        {
-          "address": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
-          "signer": true,
-          "writable": false
-        },
-        {
-          "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
-          "signer": false,
-          "writable": true
-        }
-      ],
-      "data_hex": "eeef2226f954bf210700000000000000",
-      "name": "txdata_close_expired",
       "program": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
     },
     {

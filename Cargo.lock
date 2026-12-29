@@ -600,7 +600,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "solana-account",
- "solana-clock 3.2.1",
  "solana-cluster-type",
  "solana-feature-gate-interface 4.0.0",
  "solana-instruction 3.5.1",

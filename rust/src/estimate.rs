@@ -30,7 +30,7 @@ use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_error::TransactionError;
 
-use crate::constants::{MOCK_SELECTOR, SETTLE_COMPUTE_UNIT_LIMIT, TXDATA_EXPIRY_SLOTS_DEFAULT};
+use crate::constants::{MOCK_SELECTOR, SETTLE_COMPUTE_UNIT_LIMIT};
 use crate::conversion::mock_seal;
 use crate::generated::verifier_router::client::args::Verify;
 use crate::pda::{
@@ -396,7 +396,6 @@ impl Submission {
                 self.adapter.verifier_program,
             ),
             upload_id,
-            0,
         )?;
         let mut keys: BTreeSet<Pubkey> = SYSVARS
             .into_iter()
@@ -407,15 +406,9 @@ impl Submission {
             let snapshot = read(rpc, &keys).await?;
             let state = decode_adapter_state(&state_address, snapshot.data(&state_address))?;
             let verifier_program = decode_verifier_entry(&entry, snapshot.data(&entry))?;
-            let clock: solana_clock::Clock = decode_account(
-                snapshot.data(&solana_sdk_ids::sysvar::clock::ID),
-                "the Clock sysvar".to_owned(),
-                |data| bincode::deserialize(data),
-            )?;
             let plan = plan_settlement(
                 self.request_with(placeholder, &state, verifier_program),
                 upload_id,
-                clock.slot + TXDATA_EXPIRY_SLOTS_DEFAULT,
             )?;
             let needed: BTreeSet<Pubkey> = existing_accounts(&plan, &pa_program, &upload)
                 .into_iter()

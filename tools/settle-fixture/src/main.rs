@@ -24,7 +24,6 @@ use anoma_pa_solana_bindings::generated::protocol_adapter::events::{
 use anoma_pa_solana_bindings::generated::verifier_router::accounts::VerifierEntry;
 use anoma_pa_solana_bindings::{
     accounts::decode_pa_state,
-    constants::TXDATA_EXPIRY_SLOTS_DEFAULT,
     events::{cpi_event_discriminator, decode_cpi_event, EventDecodeError},
     instructions::{risc_zero_verifier_router_ix, risc_zero_verifier_selector_ix},
     pda::{derive_pa_state_pda, AdapterVerifier},
@@ -220,7 +219,6 @@ fn main() {
             },
         },
         upload_id,
-        client.get_slot().expect("slot") + TXDATA_EXPIRY_SLOTS_DEFAULT,
     )
     .expect("plan the settlement");
     println!("predicted root {:?}", plan.new_root.map(|root| hex(&root)));

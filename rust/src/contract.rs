@@ -321,19 +321,9 @@ impl<'a> ProtocolAdapterInstance<'a> {
         instructions::renounce_ownership_ix(&self.address, authority)
     }
 
-    /// `update_expiry_config`, by the owner `authority`.
-    pub fn update_expiry_config_ix(
-        &self,
-        authority: &Pubkey,
-        new_min_expiry_slots: u64,
-        new_max_expiry_slots: u64,
-    ) -> Instruction {
-        instructions::update_expiry_config_ix(
-            &self.address,
-            authority,
-            new_min_expiry_slots,
-            new_max_expiry_slots,
-        )
+    /// `migrate_state`, by the owner `authority`.
+    pub fn migrate_state_ix(&self, authority: &Pubkey) -> Instruction {
+        instructions::migrate_state_ix(&self.address, authority)
     }
 
     /// `upgrade` to `buffer`'s code, by the owner `authority`.
@@ -362,14 +352,8 @@ impl<'a> ProtocolAdapterInstance<'a> {
     }
 
     /// `txdata_init` of `authority`'s upload `upload_id`.
-    pub fn txdata_init_ix(
-        &self,
-        authority: &Pubkey,
-        upload_id: u64,
-        capacity: u32,
-        expires_slot: u64,
-    ) -> Instruction {
-        instructions::txdata_init_ix(&self.address, authority, upload_id, capacity, expires_slot)
+    pub fn txdata_init_ix(&self, authority: &Pubkey, upload_id: u64, capacity: u32) -> Instruction {
+        instructions::txdata_init_ix(&self.address, authority, upload_id, capacity)
     }
 
     /// `txdata_write` of `chunk` at `offset` into `authority`'s upload
@@ -384,31 +368,10 @@ impl<'a> ProtocolAdapterInstance<'a> {
         instructions::txdata_write_ix(&self.address, authority, upload_id, offset, chunk)
     }
 
-    /// `txdata_extend` of `authority`'s upload `upload_id`.
-    pub fn txdata_extend_ix(
-        &self,
-        authority: &Pubkey,
-        upload_id: u64,
-        new_expires_slot: u64,
-    ) -> Instruction {
-        instructions::txdata_extend_ix(&self.address, authority, upload_id, new_expires_slot)
-    }
-
     /// `txdata_close` of `authority`'s upload `upload_id`, its rent going
     /// back to `authority`.
     pub fn txdata_close_ix(&self, authority: &Pubkey, upload_id: u64) -> Instruction {
         instructions::txdata_close_ix(&self.address, authority, upload_id)
-    }
-
-    /// `txdata_close_expired` of `authority`'s expired upload `upload_id`, by
-    /// anyone (`payer`), its rent going back to `authority`.
-    pub fn txdata_close_expired_ix(
-        &self,
-        payer: &Pubkey,
-        authority: &Pubkey,
-        upload_id: u64,
-    ) -> Instruction {
-        instructions::txdata_close_expired_ix(&self.address, payer, authority, upload_id)
     }
 
     /// `execute(transaction)`, paid for by `payer`.
@@ -628,8 +591,6 @@ mod tests {
             next_index: tree.next_index,
             current_depth: tree.current_depth,
             frontier: tree.frontier,
-            min_expiry_slots: 100,
-            max_expiry_slots: 216_000,
             denied_consumed_logic_refs: vec![[0xDD; 32]],
             denied_created_logic_refs: vec![[0xEE; 32], [0xDD; 32]],
         }
@@ -844,9 +805,9 @@ mod tests {
                 instructions::renounce_ownership_ix(&pa, &key(4)),
             ),
             (
-                "update_expiry_config",
-                adapter.update_expiry_config_ix(&key(4), 100, 200),
-                instructions::update_expiry_config_ix(&pa, &key(4), 100, 200),
+                "migrate_state",
+                adapter.migrate_state_ix(&key(4)),
+                instructions::migrate_state_ix(&pa, &key(4)),
             ),
             (
                 "upgrade",
@@ -878,8 +839,8 @@ mod tests {
             ),
             (
                 "txdata_init",
-                adapter.txdata_init_ix(&key(1), 7, 900, 500),
-                instructions::txdata_init_ix(&pa, &key(1), 7, 900, 500),
+                adapter.txdata_init_ix(&key(1), 7, 900),
+                instructions::txdata_init_ix(&pa, &key(1), 7, 900),
             ),
             (
                 "txdata_write",
@@ -887,19 +848,9 @@ mod tests {
                 instructions::txdata_write_ix(&pa, &key(1), 7, 3, &[1, 2]),
             ),
             (
-                "txdata_extend",
-                adapter.txdata_extend_ix(&key(1), 7, 900),
-                instructions::txdata_extend_ix(&pa, &key(1), 7, 900),
-            ),
-            (
                 "txdata_close",
                 adapter.txdata_close_ix(&key(1), 7),
                 instructions::txdata_close_ix(&pa, &key(1), 7),
-            ),
-            (
-                "txdata_close_expired",
-                adapter.txdata_close_expired_ix(&key(2), &key(1), 7),
-                instructions::txdata_close_expired_ix(&pa, &key(2), &key(1), 7),
             ),
             (
                 "execute",

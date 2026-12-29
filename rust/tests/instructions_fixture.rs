@@ -147,10 +147,7 @@ fn instructions() -> Vec<(&'static str, Instruction)> {
             transfer_ownership_ix(&pa, &key(4), &key(5)),
         ),
         ("renounce_ownership", renounce_ownership_ix(&pa, &key(4))),
-        (
-            "update_expiry_config",
-            update_expiry_config_ix(&pa, &key(4), 100, u64::MAX),
-        ),
+        ("migrate_state", migrate_state_ix(&pa, &key(4))),
         ("upgrade", upgrade_ix(&pa, &key(4), &key(6), &key(7))),
         (
             "risc_zero_verifier_paused",
@@ -165,7 +162,7 @@ fn instructions() -> Vec<(&'static str, Instruction)> {
             "risc_zero_verifier_selector",
             risc_zero_verifier_selector_ix(&pa),
         ),
-        ("txdata_init", txdata_init_ix(&pa, &key(1), 7, 900, 500)),
+        ("txdata_init", txdata_init_ix(&pa, &key(1), 7, 900)),
         (
             "txdata_write",
             txdata_write_ix(&pa, &key(1), 7, 3856, &[1, 2, 3, 4, 5]),
@@ -174,12 +171,7 @@ fn instructions() -> Vec<(&'static str, Instruction)> {
             "txdata_write_large",
             txdata_write_ix(&pa, &key(1), 7, 0, &large(TXDATA_CHUNK_SIZE)),
         ),
-        ("txdata_extend", txdata_extend_ix(&pa, &key(1), 7, 900)),
         ("txdata_close", txdata_close_ix(&pa, &key(1), 7)),
-        (
-            "txdata_close_expired",
-            txdata_close_expired_ix(&pa, &key(3), &key(1), 7),
-        ),
         (
             "execute",
             execute_ix(
