@@ -107,7 +107,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
   - `Submission::estimate` plans the settlement of the unproven transaction (`placeholder_transaction`). It uses the accounts of the cluster from one `getMultipleAccounts` read. The read includes the adapter state, the verifier entry of the router and each account that the settlement names. It also includes the program data of the programs and the sysvars. It repeats the read until one read holds each account that the settlement planned from that read names.
   - It loads the accounts into a LiteSVM with the features that are active on the cluster at that slot. Then it runs the transactions of the settlement, unsigned.
   - It estimates a settlement that is too large for one transaction through the upload that the payer names (`upload_id`, as `plan_settlement` takes it). The compute of the settlement depends on the accounts that it names. Thus the estimate is exact only for the upload that the settlement is sent through.
-  - It replaces the verifier program with a builtin that accepts every proof. It holds back the compute of one Groth16 verification from the compute budget of the settlement. It adds that compute to the units that it reports. `groth16_compute_measurement.json` records that compute. It is a measurement on the verifier program of the cluster, with the proof of a devnet settlement, under the settings of the settlement transaction. These settings include a 256 KiB heap, and the runtime charges for that heap at each invocation.
+  - It replaces the verifier program with a builtin that accepts every proof. It holds back the compute of one Groth16 verification from the compute budget of the settlement. It adds that compute to the units that it reports. `groth16_compute_measurements.json` holds a proof for each Groth16 verifier that an adapter can use (risc0 3.1.0 and 3.2.0). The estimate measures that compute on the verifier program of the cluster, with the proof for the selector of the adapter, under the settings of the settlement transaction. These settings include a 256 KiB heap, and the runtime charges for that heap at each invocation.
   - It reports how the settlement ended, as one of three results:
     - executable, with the compute units that its settlement transaction uses;
     - failed (`Failure`);
@@ -135,7 +135,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
 - The package decodes each Anchor event that the PA emits, as the IDL declares it:
   - `ResourcePayload`, `DiscoveryPayload`, `ExternalPayload`, `ApplicationPayload` — `{ tag: [u8; 32], index: u256, blob: Vec<u8> }`. The index is `U256LeBytes` (its 32 little-endian bytes) in Rust, and the `bigint` of the coder in TypeScript.
   - `ActionExecuted { action_tree_root, nullifiers, consumed_logic_refs, commitments, created_logic_refs }`
-  - `TransactionExecuted { transaction_id: [u8; 32] }` — the Keccak-256 of the concatenated action tree roots
+  - `TransactionExecuted { transaction_id: [u8; 32] }` — the hash that the delta proof signs: the Keccak-256 of the concatenated action tree roots, then the x and y coordinates of the transaction delta
   - `ForwarderCallExecuted { untrusted_forwarder, input, output }`
   - `CommitmentTreeRootAdded { root }`, `KindTreeRootUpdated { kind_tree_root }`, `LogicRefDenied { logic_ref, consumed }`
   - `Paused { account }`, `Unpaused { account }`
