@@ -108,6 +108,10 @@ jobs:
       # the package lacks, fails here rather than at release.
       - name: cargo publish --dry-run -p anoma-pa-solana-bindings
         run: cargo publish --dry-run -p anoma-pa-solana-bindings
+      # What a consumer builds: the packaged crate, without this workspace's
+      # lock file.
+      - name: A consumer builds the packaged crate
+        run: ./rust/consumer-check.sh
 
   ts:
     name: TS (tsc + vitest)

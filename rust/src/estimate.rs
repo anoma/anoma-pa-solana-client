@@ -519,10 +519,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a Helius endpoint: run with --ignored, HELIUS_DEVNET_URL set"]
     async fn the_groth16_measurements_use_a_devnet_verifications_compute() {
-        let url = std::env::var("HELIUS_DEVNET_URL").expect(
-            "HELIUS_DEVNET_URL is unset: set it to the Helius devnet endpoint \
-             (scripts/helius.env in the umbrella repository)",
-        );
+        let url = std::env::var("HELIUS_DEVNET_URL")
+            .expect("HELIUS_DEVNET_URL is unset: set it to the Helius devnet endpoint");
         let rpc = RpcClient::new(url);
         let features = read_feature_set(&rpc).await.unwrap();
         for measurement in GROTH16_MEASUREMENTS.iter() {

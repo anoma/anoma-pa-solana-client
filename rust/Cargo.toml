@@ -7,13 +7,19 @@ description = "Client bindings for the Solana Anoma Protocol Adapter"
 repository.workspace = true
 readme = "../README.md"
 # The tests that check the crate against the repository's files outside it
-# (`fixtures/`, `PA_COMMIT.txt`): the published crate does not carry those.
+# (`fixtures/`, `PA_COMMIT.txt`), and the check of the packaged crate: the
+# published crate does not carry those.
 exclude = [
   "tests/events_fixture.rs",
   "tests/instructions_fixture.rs",
   "tests/idl_at_commit.rs",
   "tests/estimate_deployed.rs",
+  "consumer-check.sh",
 ]
+
+# docs.rs builds the default features unless told otherwise.
+[package.metadata.docs.rs]
+all-features = true
 
 [lib]
 path = "src/lib.rs"
@@ -50,8 +56,10 @@ risc0-zkvm = { version = "3.2.0", default-features = false, optional = true }
 
 # Submission (`rpc` feature): the adapter's state and the forwarders' accounts
 # read over an RPC, and the reads simulated there.
-solana-rpc-client = { version = "4", optional = true }
-solana-rpc-client-api = { version = "4", optional = true }
+# The RPC client's types are those of one major version of each Solana crate
+# below, and its minor versions move to later ones. So its minor version is held.
+solana-rpc-client = { version = "~4.3.2", optional = true }
+solana-rpc-client-api = { version = "~4.3.2", optional = true }
 solana-signature = { version = "3", optional = true }
 solana-transaction = { version = "4", optional = true }
 solana-transaction-error = { version = "3", optional = true }
