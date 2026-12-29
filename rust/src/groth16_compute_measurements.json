@@ -1,0 +1,16 @@
+[
+  {
+    "selector": "e71e6620",
+    "verify_instruction_data_base64": "haGNMHjGWJYhoMgaXMHFzdq8Pu/mo4QTFa0aHNdNo/NNsduR0BJApyVCQWxCulKEiUmE5bdq7Tv4c0+MH9FIHEGXli++J0IeEfuo2cUpaClYlPm24YBK/NoWtmlWrZc6KQy41nNoE1ArM2tOwDgqsadQh4Hz4ajX6nPUSROCyuOeyfFK/wf1NiO8XT1qcYpoZYi9YCexcTEQAxyF+jQRek/tlNmKQf6OC89XLTOJ7tzDTsAL0apXGwvKqArxOzC/PLJnQeVt6rsj0av379+6P1VSNofOEO8iDI1th58ukWFoTwRObjWXogh9BQtofSJCR23eCPeJ1yZjX1HM1vwhYJEpfwt7QWpqySQU2AzetDug9P9IgkR8IfGLVH1B/6UGqE2hZOjjH307iDnSnW/JKGuPlfnGdv8Qwa3TyL/juNYVO+kAIO2Rvg==",
+    "devnet": {
+      "verifier_program": "5RrWAZFxm9biQ1PxD6azhevG2popHEC3gDJnZ4YoK1Ba",
+      "transaction": "3bCL9qYnCug4RhrWHbS2JXQ7NhN7RbToWjKe4JUcquVXuRMKpG9TsCstoDMP1euTKQ9Lo4MKEXW66ZgWjhTazSKs",
+      "slot": 523022094,
+      "compute_units": 99415
+    }
+  },
+  {
+    "selector": "2f34b762",
+    "verify_instruction_data_base64": "haGNMHjGWJYArepb3xGZiLWPisD8Zqh8tnk7ilv+51UJU20XS0ZvhQwfn03C4vFFGgFV1YdFE/T7jBBU1bh06WhWNkQ3GCclH52s9UjxirupX8FPaud3vRYqNA1SFRCzvMi52gmUxo8iFAuBjZKmp8svRi/rO1njFv7jqTHznvxXT6HFJe/NcyRU/e5gzM1Zg90kDtUr1COFn+ZhAFzcVS4I8PLEvrluCPOyzbBVWpbWiwJZomSFnCTFlHxbrHY6jCDjxKQy3RMO9c/o1InTuqTSAjhw7vl0qRyt0kbEhLaEVZbr8kIu+ib9aeTNjQQbezkXe2295kOe6nhqRYCjlpVLjQmXmGcqakTVWaYx9rHLKQ8ecJjhF2TIaBbOfyL9KS2Lhsn4KjY7iDnSnW/JKGuPlfnGdv8Qwa3TyL/juNYVO+kAIO2Rvg=="
+  }
+]

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use agave_feature_set::{FeatureSet, FEATURE_NAMES};
+use anchor::Discriminator;
 use base64::Engine;
 use litesvm::types::FailedTransactionMetadata;
 use litesvm::LiteSVM;
@@ -31,6 +32,7 @@ use solana_transaction_error::TransactionError;
 
 use crate::constants::{MOCK_SELECTOR, SETTLE_COMPUTE_UNIT_LIMIT, TXDATA_EXPIRY_SLOTS_DEFAULT};
 use crate::conversion::mock_seal;
+use crate::generated::verifier_router::client::args::Verify;
 use crate::pda::{
     derive_pa_state_pda, derive_program_data_address, derive_root_marker_pda, derive_tx_data_pda,
 };
@@ -58,55 +60,60 @@ const SYSVARS: [Pubkey; 7] = [
     solana_sdk_ids::sysvar::stake_history::ID,
 ];
 
-/// A Groth16 proof's verify instruction that a verifier program accepted:
-/// a devnet transaction's call of the risc0 3.1.0 verifier with
-/// risc0-ethereum v3.1.0's test receipt, which the file names with its
-/// verifier program. Its compute is the compute of one Groth16
-/// verification, which does not depend on the proof.
+/// A verify instruction that the Groth16 verifier of `selector` accepts: the
+/// test receipt of risc0-ethereum's release for that verifier. Its compute is
+/// the compute of one Groth16 verification, which does not depend on the
+/// proof.
+#[derive(serde::Deserialize)]
 struct Groth16Measurement {
-    selector: [u8; 4],
-    verify_instruction_data: Vec<u8>,
+    /// 4 hex bytes.
+    selector: String,
+    verify_instruction_data_base64: String,
+    /// The devnet transaction in which the verifier program accepted the
+    /// instruction. None before the program's deployment.
     #[cfg(test)]
-    verifier_program: Pubkey,
+    devnet: Option<DevnetVerification>,
 }
 
-static GROTH16_MEASUREMENT: LazyLock<Groth16Measurement> = LazyLock::new(|| {
-    let measurement: serde_json::Value =
-        serde_json::from_str(include_str!("groth16_compute_measurement.json"))
-            .expect("the Groth16 measurement is JSON");
-    let field = |name: &str| {
-        measurement[name]
-            .as_str()
-            .unwrap_or_else(|| panic!("the Groth16 measurement holds no {name}"))
-            .to_owned()
-    };
-    #[cfg(test)]
-    let key = |name: &str| {
-        field(name)
-            .parse()
-            .unwrap_or_else(|_| panic!("the Groth16 measurement's {name} is no address"))
-    };
-    Groth16Measurement {
-        selector: u32::from_str_radix(&field("selector"), 16)
+/// The file also names the transaction and its slot.
+#[cfg(test)]
+#[derive(serde::Deserialize)]
+struct DevnetVerification {
+    verifier_program: String,
+    /// The units in the transaction's log, without the settlement's heap.
+    compute_units: u64,
+}
+
+impl Groth16Measurement {
+    fn selector(&self) -> [u8; 4] {
+        u32::from_str_radix(&self.selector, 16)
             .expect("the Groth16 measurement's selector is 4 hex bytes")
-            .to_be_bytes(),
-        verify_instruction_data: base64::engine::general_purpose::STANDARD
-            .decode(field("verify_instruction_data_base64"))
-            .expect("the Groth16 measurement's instruction data is base64"),
-        #[cfg(test)]
-        verifier_program: key("verifier_program"),
+            .to_be_bytes()
     }
+
+    fn verify_instruction_data(&self) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD
+            .decode(&self.verify_instruction_data_base64)
+            .expect("the Groth16 measurement's instruction data is base64")
+    }
+}
+
+/// One measurement for each Groth16 verifier an adapter's build can name:
+/// risc0 3.1.0's and risc0 3.2.0's.
+static GROTH16_MEASUREMENTS: LazyLock<Vec<Groth16Measurement>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("groth16_compute_measurements.json"))
+        .expect("the Groth16 measurements are JSON")
 });
 
 /// The verify instruction the mock verifier accepts, for the mock selector:
 /// the mock seal's proof of the receipt claim of a zero image id and journal
-/// digest. The discriminator is the verify instruction's, which every
-/// verifier the router dispatches to shares.
+/// digest.
 fn mock_verification() -> Vec<u8> {
     let (image_id, journal_digest) = (Digest::ZERO, Digest::ZERO);
     let claim = ReceiptClaim::ok(image_id, MaybePruned::Pruned(journal_digest)).digest();
     [
-        &GROTH16_MEASUREMENT.verify_instruction_data[..8],
+        // Every verifier the router dispatches to shares the router's own.
+        Verify::DISCRIMINATOR,
         // The seal without its selector: the proof.
         &mock_seal(claim)[4..],
         image_id.as_bytes(),
@@ -118,13 +125,14 @@ fn mock_verification() -> Vec<u8> {
 /// The verify instruction the estimate measures the verifier program behind
 /// `selector` with.
 fn verification_measurement(selector: [u8; 4]) -> Result<Vec<u8>, SubmissionError> {
-    if selector == GROTH16_MEASUREMENT.selector {
-        Ok(GROTH16_MEASUREMENT.verify_instruction_data.clone())
-    } else if selector == MOCK_SELECTOR {
-        Ok(mock_verification())
-    } else {
-        Err(SubmissionError::UnmeasuredProofSelector { selector })
+    if selector == MOCK_SELECTOR {
+        return Ok(mock_verification());
     }
+    GROTH16_MEASUREMENTS
+        .iter()
+        .find(|measurement| measurement.selector() == selector)
+        .map(Groth16Measurement::verify_instruction_data)
+        .ok_or(SubmissionError::UnmeasuredProofSelector { selector })
 }
 
 /// The compute units the verifier that accepts every proof consumes: the
@@ -496,31 +504,53 @@ fn run(
 mod tests {
     use super::*;
 
-    /// The devnet verifier program verifies the Groth16 measurement proof
-    /// with the compute its verification used on devnet: 99,415 units in the
-    /// log of the measurement's transaction at slot 523022094, and the 56
-    /// units of the settlement's heap.
+    #[test]
+    fn the_estimate_measures_the_risc0_3_1_and_3_2_verifiers() {
+        for selector in [[0xe7, 0x1e, 0x66, 0x20], [0x2f, 0x34, 0xb7, 0x62]] {
+            // discriminator, proof, image id, journal digest
+            let data = verification_measurement(selector).unwrap();
+            assert_eq!(data.len(), 8 + 256 + 32 + 32);
+            assert_eq!(&data[..8], Verify::DISCRIMINATOR);
+        }
+        assert!(matches!(
+            verification_measurement([0; 4]),
+            Err(SubmissionError::UnmeasuredProofSelector {
+                selector: [0, 0, 0, 0]
+            })
+        ));
+    }
+
+    /// Each verifier program on devnet verifies its Groth16 measurement proof
+    /// with the compute that its verification used on devnet, and the 56 units
+    /// of the settlement's heap.
     #[tokio::test]
     #[ignore = "needs a Helius endpoint: run with --ignored, HELIUS_DEVNET_URL set"]
-    async fn the_groth16_measurement_uses_a_devnet_verifications_compute() {
+    async fn the_groth16_measurements_use_a_devnet_verifications_compute() {
         let url = std::env::var("HELIUS_DEVNET_URL").expect(
             "HELIUS_DEVNET_URL is unset: set it to the Helius devnet endpoint \
              (scripts/helius.env in the umbrella repository)",
         );
         let rpc = RpcClient::new(url);
-        let measurement = &*GROTH16_MEASUREMENT;
-        let verifier = measurement.verifier_program;
-        let keys: BTreeSet<Pubkey> = SYSVARS
-            .into_iter()
-            .chain([verifier, derive_program_data_address(&verifier)])
-            .collect();
-        let snapshot = read(&rpc, &keys).await.unwrap();
         let features = read_feature_set(&rpc).await.unwrap();
-        let mut svm = svm_of(&snapshot, features).unwrap();
+        for measurement in GROTH16_MEASUREMENTS.iter() {
+            let Some(devnet) = &measurement.devnet else {
+                continue;
+            };
+            let verifier: Pubkey = devnet.verifier_program.parse().unwrap();
+            let keys: BTreeSet<Pubkey> = SYSVARS
+                .into_iter()
+                .chain([verifier, derive_program_data_address(&verifier)])
+                .collect();
+            let snapshot = read(&rpc, &keys).await.unwrap();
+            let mut svm = svm_of(&snapshot, features.clone()).unwrap();
 
-        let units = verification_units(&mut svm, &verifier, measurement.selector).unwrap();
+            let units = verification_units(&mut svm, &verifier, measurement.selector()).unwrap();
 
-        println!("a Groth16 verification on devnet: {units} compute units");
-        assert_eq!(units, 99_415 + 56);
+            println!(
+                "a verification under {} on devnet: {units} compute units",
+                measurement.selector
+            );
+            assert_eq!(units, devnet.compute_units + 56);
+        }
     }
 }
