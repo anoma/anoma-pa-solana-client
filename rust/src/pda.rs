@@ -255,7 +255,7 @@ mod tests {
     fn the_router_pdas_are_the_ones_its_idl_declares() {
         let idl = idl("verifier_router.json");
         let router_program = Pubkey::new_from_array([2; 32]);
-        let selector = crate::MOCK_SELECTOR;
+        let selector = crate::constants::MOCK_SELECTOR;
         let (router, entry) = derive_verifier_router_pdas(&router_program, selector);
         assert_eq!(
             router,

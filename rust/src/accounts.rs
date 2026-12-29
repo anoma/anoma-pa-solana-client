@@ -78,7 +78,7 @@ mod tests {
         let decode = |data: &[u8]| VerifierEntry::try_deserialize(&mut &*data);
         let entry = decode(&data).unwrap();
         println!("{entry:?}");
-        assert_eq!(entry.selector, crate::MOCK_SELECTOR);
+        assert_eq!(entry.selector, crate::constants::MOCK_SELECTOR);
         assert_eq!(
             entry.verifier.to_string(),
             "H3ZFoDHFvthGZu3kxpif3oSWm8MQn8uKvgDhrvVVHvHf"

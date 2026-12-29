@@ -513,10 +513,10 @@ fn returned<T: AnchorDeserialize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::{MAX_TREE_DEPTH, MOCK_SELECTOR};
     use crate::generated::protocol_adapter::constants::SCHEMA_VERSION;
     use crate::merkle::{zero_hashes, CommitmentTreeState};
     use crate::pda::derive_verifier_entry_pda;
-    use crate::{MAX_TREE_DEPTH, MOCK_SELECTOR};
     use solana_cluster_type::ClusterType;
 
     fn key(n: u8) -> Pubkey {
