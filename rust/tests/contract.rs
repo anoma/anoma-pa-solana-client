@@ -49,6 +49,11 @@ async fn the_recorded_programs_exist_and_are_executable() {
                 program,
                 "{environment:?}: the instance on {cluster:?} is not at the recorded program"
             );
+            let implementation = instance
+                .get_implementation()
+                .await
+                .unwrap_or_else(|e| panic!("{environment:?} on {cluster:?}: {e}"));
+            println!("{environment:?}: {program} on {cluster:?} runs {implementation:02x?}");
         }
     }
 }

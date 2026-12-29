@@ -14,7 +14,7 @@ The AnomaPay Solana stack has three integrators:
 
 - the backend (Rust);
 - the frontend (TypeScript);
-- the indexer (Elixir), which reads JSON over HTTP from a Solana indexing service.
+- the event indexer, which decodes the events with the IDL.
 
 Each integrator must call the Solana Protocol Adapter (PA), build settle transactions of the correct shape, decode the PA state and decode Anchor events. The PA owns the wire-level details: Anchor discriminators, PDA seeds, Borsh field layouts, the order of the instruction accounts and the compute-budget minimums. These details change with PA releases.
 
@@ -30,7 +30,7 @@ This package is the Solana counterpart of the EVM bindings `anoma-pa-evm-binding
 |------------|-------------------------------|
 | `anomapay-backend` (Rust) | It adds the Rust crate as a Cargo dependency. It uses the instruction builders, the PA state decoder and the settle-transaction orchestration. |
 | `pay-interface-app` (TypeScript) | It adds the npm package as a dependency. It uses the PA state decoder. |
-| `galileo-indexer` (Elixir) | It reads the IDL files (`rust/idls/*.json`) to decode Anchor events through the indexing service that it uses. It does not link the language packages directly. |
+| The event indexer | It decodes Anchor events with the adapter's IDL. It does not link the language packages. |
 
 Each integrator must be able to point its build at one tagged release. A new major version shows a change that is incompatible with the PA.
 
@@ -149,7 +149,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
     - a discriminator that no IDL event has;
     - a body that does not decode or is too short;
     - bytes after the body.
-- The indexer reads the IDL file (`rust/idls/protocol_adapter.json`) to do the same decoding in languages other than Rust and TypeScript.
+- The IDL file (`rust/idls/protocol_adapter.json`) lets a consumer do the same decoding in languages other than Rust and TypeScript.
 
 ### 3.8 Errors
 
@@ -182,7 +182,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
 ### 3.12 IDL files
 
 - `rust/idls/protocol_adapter.json` is the Anchor IDL of the PA program at this version. `rust/idls/verifier_router.json` is the IDL of the verifier router. Both are byte-for-byte copies of the files in the adapter commit in `PA_COMMIT.txt`, and a test checks this. `declare_program!` reads them from the `idls/` directory beside the manifest of the crate.
-- Each release copies them from the PA repository again. The indexer of the integrator (Elixir, or any other consumer that does not use Rust or TypeScript) reads the files directly.
+- Each release copies them from the PA repository again. A consumer that does not use Rust or TypeScript can read the files directly.
 - The `copy-data` script of the TS package copies `protocol_adapter.json` and `rust/deployments.json` into `ts/src/data/`, which git ignores. It runs on `npm install` and `npm pack`, and before each build, type check and test. Thus the package ships, and its tests read, the files that the Rust crate is built from.
 
 ### 3.13 Deployments and the adapter instance
@@ -204,6 +204,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
   - When the creation of an instance fails, it fails with the `BindingsError` of the module `error` (TypeScript: `error.ts`; Rust: with `BindingsResult<T>`), as in pa-evm. The cases are `ChainIdUnknown`, `RpcTransportError` and `UnsupportedChain`.
   - The reads of an instance fail as the instance calls of alloy fail with the `contract::Error` of alloy. They fail with `contract::Error` (Rust: with `contract::Result<T>`; TypeScript: `ContractError`). The cases are `TransportError`, `AccountMissing`, `Decode` and `Simulation`.
   - The reads have the names of pa-evm, in snake case in Rust and in camel case in TypeScript. The names are `paused`, `riscZeroVerifierPaused`, `RISC_ZERO_VERIFIER_ROUTER`, `RISC_ZERO_VERIFIER_SELECTOR`, `commitmentCount`, `commitmentTreeDepth`, `commitmentTreeCapacity`, `commitmentTreeLeftSiblings`, `commitmentTreeEmptySubtreeRoots`, `latestCommitmentTreeRoot`, `isCommitmentTreeRootHistorical`, `isNullifierContained`, `getKindTreeRoot`, `EMPTY_KIND_TREE_ROOT`, `isLogicRefDenied` and `owner`.
+  - The Rust instance also has `get_implementation`, the counterpart of `getImplementation`. It gives the hash of the code that the adapter runs, which is the hash in the `Upgraded` event. `implementation_hash(rpc, program)` gives the hash for any upgradeable program.
   - The instance simulates `riscZeroVerifierPaused`, `RISC_ZERO_VERIFIER_ROUTER` and `RISC_ZERO_VERIFIER_SELECTOR` with a fee payer, as an `eth_call`. The reason is that the build holds the router and the selector, as the implementation of pa-evm holds its immutables.
   - In TypeScript, these values are `bigint`:
     - the u64 reads (`commitmentCount`, `commitmentTreeCapacity`);
