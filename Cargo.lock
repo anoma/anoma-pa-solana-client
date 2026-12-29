@@ -583,7 +583,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "anoma-pa-solana-client"
+name = "anoma-pa-solana-bindings"
 version = "0.16.1"
 dependencies = [
  "agave-feature-set",
@@ -6013,7 +6013,7 @@ name = "settle-fixture"
 version = "0.16.1"
 dependencies = [
  "anchor-lang",
- "anoma-pa-solana-client",
+ "anoma-pa-solana-bindings",
  "base64 0.22.1",
  "bs58",
  "serde",

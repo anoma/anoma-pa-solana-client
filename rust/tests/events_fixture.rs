@@ -4,9 +4,11 @@
 //! (`ts/src/events.test.ts`).
 
 use anchor::event::EVENT_IX_TAG_LE;
-use anoma_pa_solana_client::events::{cpi_event_discriminator, decode_cpi_event, EventDecodeError};
-use anoma_pa_solana_client::generated::protocol_adapter::events::TransactionExecuted;
-use anoma_pa_solana_client::generated::protocol_adapter::parsers::Event;
+use anoma_pa_solana_bindings::events::{
+    cpi_event_discriminator, decode_cpi_event, EventDecodeError,
+};
+use anoma_pa_solana_bindings::generated::protocol_adapter::events::TransactionExecuted;
+use anoma_pa_solana_bindings::generated::protocol_adapter::parsers::Event;
 use base64::Engine;
 use serde_json::Value;
 use solana_pubkey::Pubkey;

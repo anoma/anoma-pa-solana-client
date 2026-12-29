@@ -2,7 +2,7 @@
 //! string, through the crate's public API alone, as another program's client
 //! reads its own record.
 
-use anoma_pa_solana_client::addresses::{DeploymentRecord, Environment};
+use anoma_pa_solana_bindings::addresses::{DeploymentRecord, Environment};
 use solana_cluster_type::ClusterType;
 use solana_pubkey::Pubkey;
 
@@ -90,7 +90,7 @@ fn json_of_another_shape_is_a_panic() {
 /// genesis hash: every public cluster is there.
 #[test]
 fn the_clusters_include_every_public_cluster() {
-    let clusters: Vec<ClusterType> = anoma_pa_solana_client::addresses::clusters().collect();
+    let clusters: Vec<ClusterType> = anoma_pa_solana_bindings::addresses::clusters().collect();
     println!("{clusters:?}");
     for cluster in [
         ClusterType::MainnetBeta,

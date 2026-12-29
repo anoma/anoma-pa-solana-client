@@ -1,6 +1,6 @@
-# `anoma-pa-solana-client` — Requirements
+# `anoma-pa-solana-bindings` — Requirements
 
-This document specifies what the `anoma-pa-solana-client` package must provide. The implementation follows from this specification.
+This document specifies what the `anoma-pa-solana-bindings` package must provide. The implementation follows from this specification.
 
 The repository ships **two language packages from one source of truth**: a Rust crate (under `rust/`) and a TypeScript/npm package (under `ts/`). Both packages carry the wire-level core: discriminators, PDA helpers, account and event decoders, and constants. Each package adapts the core to the idioms of its language. Both packages build every adapter instruction (§3.3). The two packages release together with the same version.
 

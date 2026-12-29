@@ -1,5 +1,5 @@
 [package]
-name = "anoma-pa-solana-client"
+name = "anoma-pa-solana-bindings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -75,8 +75,8 @@ jobs:
       # Scoped to the client package: the settle-fixture tool depends on the
       # crate with its default features, so a workspace-wide build would unify
       # the `solana` feature back on and check nothing.
-      - name: cargo clippy -p anoma-pa-solana-client --all-targets --no-default-features -- -D warnings
-        run: cargo clippy -p anoma-pa-solana-client --all-targets --no-default-features -- -D warnings
+      - name: cargo clippy -p anoma-pa-solana-bindings --all-targets --no-default-features -- -D warnings
+        run: cargo clippy -p anoma-pa-solana-bindings --all-targets --no-default-features -- -D warnings
 
   rust-idl-build:
     name: Rust with Anchor's idl-build
@@ -91,8 +91,8 @@ jobs:
       # Every Anchor program crate building its IDL turns on `anchor-lang`'s
       # `idl-build`, and Cargo unifies it onto this crate in a program's
       # build; the generated bindings must compile under it.
-      - name: cargo clippy -p anoma-pa-solana-client --all-targets --all-features --features anchor/idl-build -- -D warnings
-        run: cargo clippy -p anoma-pa-solana-client --all-targets --all-features --features anchor/idl-build -- -D warnings
+      - name: cargo clippy -p anoma-pa-solana-bindings --all-targets --all-features --features anchor/idl-build -- -D warnings
+        run: cargo clippy -p anoma-pa-solana-bindings --all-targets --all-features --features anchor/idl-build -- -D warnings
 
   rust-package:
     name: Rust package (crates.io dry run)
@@ -106,8 +106,8 @@ jobs:
       # Packages the crate as crates.io would take it and builds it from the
       # packaged files alone: a git dependency, or a file the build reads that
       # the package lacks, fails here rather than at release.
-      - name: cargo publish --dry-run -p anoma-pa-solana-client
-        run: cargo publish --dry-run -p anoma-pa-solana-client
+      - name: cargo publish --dry-run -p anoma-pa-solana-bindings
+        run: cargo publish --dry-run -p anoma-pa-solana-bindings
 
   ts:
     name: TS (tsc + vitest)
