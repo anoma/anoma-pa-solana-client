@@ -210,7 +210,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
     - the integers of the events that `decodeCpiEvent` returns. Each address is a `@solana/kit` `Address`.
   - In both languages, the instance builds the instructions of the adapter at its address (`initialize_ix` / `initializeIx` and the others). In TypeScript, each builder uses `coder.instruction.encode`, with its accounts in the order of the IDL and with the flags of the IDL. Both packages check their builders against `fixtures/instructions_fixture.json`. That file holds the bytes and accounts that the builders of the Rust crate make for fixed inputs.
 - **The module `helpers`** (Rust, the `rpc` feature) is the counterpart of `helpers` in pa-evm.
-  - `alchemy_url(cluster)` gives the Alchemy RPC URL of a cluster, with the `ALCHEMY_API_KEY` of the environment. It loads a `.env` file first.
+  - `alchemy_url(cluster)` gives the Alchemy RPC URL of a cluster, with the `ALCHEMY_API_KEY` of the environment. If the environment does not have the key, it loads a `.env` file.
   - `alchemy_subdomain(cluster)` gives `solana-mainnet` or `solana-devnet`.
   - They fail with `AlchemyError`. It has the three cases of pa-evm, and `EnvFileError` for a `.env` file that does not load.
 

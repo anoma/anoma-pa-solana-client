@@ -19,10 +19,8 @@ use solana_rpc_client::nonblocking::rpc_client::RpcClient;
 #[tokio::test]
 #[ignore = "needs a Helius endpoint: run with --ignored, HELIUS_DEVNET_URL set"]
 async fn a_settled_devnet_transaction_estimated_again_fails_as_its_settlement_would() {
-    let url = std::env::var("HELIUS_DEVNET_URL").expect(
-        "HELIUS_DEVNET_URL is unset: set it to the Helius devnet endpoint \
-         (scripts/helius.env in the umbrella repository)",
-    );
+    let url = std::env::var("HELIUS_DEVNET_URL")
+        .expect("HELIUS_DEVNET_URL is unset: set it to the Helius devnet endpoint");
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("../../fixtures/devnet_settlement.json")).unwrap();
     let input = base64::engine::general_purpose::STANDARD
