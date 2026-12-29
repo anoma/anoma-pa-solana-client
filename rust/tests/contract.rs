@@ -1,8 +1,8 @@
 //! The recorded programs on their clusters. Run with `--ignored` at each
 //! deployment and upgrade, with the Helius endpoint of each recorded cluster.
 
-use anoma_pa_solana_client::addresses::{protocol_adapter_deployments_map, Environment};
-use anoma_pa_solana_client::contract::protocol_adapter;
+use anoma_pa_solana_bindings::addresses::{protocol_adapter_deployments_map, Environment};
+use anoma_pa_solana_bindings::contract::protocol_adapter;
 use solana_cluster_type::ClusterType;
 use solana_rpc_client::nonblocking::rpc_client::RpcClient;
 

@@ -4,7 +4,7 @@ This repository holds the client bindings for the Solana Protocol Adapter. It is
 
 **Status:** The bindings pair with the V2 protocol adapter commit in `PA_COMMIT.txt` (program `2gH5DnTwDLLFk3oYxnbrceSFdTMtvaxQz29x5W8Etmpx`). Anchor's `declare_program!` generates the adapter bindings of the Rust crate from the adapter IDL. [REQUIREMENTS.md](REQUIREMENTS.md) gives the intended surface.
 
-**Releases:** The Rust crate `anoma-pa-solana-client` and the npm package `@anomaorg/pa-solana-client` release as `bindings/v*` git tags. The crate goes to crates.io at the version of each tag. The npm package goes to the GitHub release of the tag as the tarball that `npm pack` makes, and consumers install it by its URL. [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) gives the steps.
+**Releases:** The Rust crate `anoma-pa-solana-bindings` and the npm package `@anomaorg/pa-solana-client` release as `bindings/v*` git tags. The crate goes to crates.io at the version of each tag. The npm package goes to the GitHub release of the tag as the tarball that `npm pack` makes, and consumers install it by its URL. [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) gives the steps.
 
 ## Layout
 
@@ -66,7 +66,7 @@ Each step sends a v1 transaction (SIMD-0385). A v1 transaction is at most 4,096 
 
 ## Fixtures that check the TypeScript package against the Rust crate
 
-`fixtures/instructions_fixture.json` checks the instruction builders across the two packages. It holds each adapter instruction that the Rust crate builds for fixed inputs. Four of these instructions are larger than 1,000 bytes. `rust/tests/instructions_fixture.rs` and `ts/src/contract.test.ts` build the same instructions and compare them with the fixture. After you change a builder or the IDL, run `cargo test -p anoma-pa-solana-client --test instructions_fixture -- --ignored regenerate` to write the fixture again.
+`fixtures/instructions_fixture.json` checks the instruction builders across the two packages. It holds each adapter instruction that the Rust crate builds for fixed inputs. Four of these instructions are larger than 1,000 bytes. `rust/tests/instructions_fixture.rs` and `ts/src/contract.test.ts` build the same instructions and compare them with the fixture. After you change a builder or the IDL, run `cargo test -p anoma-pa-solana-bindings --test instructions_fixture -- --ignored regenerate` to write the fixture again.
 
 `fixtures/events_fixture.json` checks the event decoders across the two packages. To make it again from a settle-fixture run, run `node tools/capture-events-fixture.mjs <rpc url> <signature>...`. The script records these entries:
 

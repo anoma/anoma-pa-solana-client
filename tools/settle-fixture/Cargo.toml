@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 # Reads the generated account types (`AccountDeserialize`).
 anchor = { workspace = true }
-anoma-pa-solana-client = { path = "../../rust" }
+anoma-pa-solana-bindings = { path = "../../rust" }
 base64 = "0.22"
 bs58 = "0.5"
 serde = { version = "1.0", features = ["derive"] }

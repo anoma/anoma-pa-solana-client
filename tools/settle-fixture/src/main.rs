@@ -18,11 +18,11 @@
 use std::str::FromStr;
 
 use anchor::{AccountDeserialize, AnchorDeserialize};
-use anoma_pa_solana_client::generated::protocol_adapter::events::{
+use anoma_pa_solana_bindings::generated::protocol_adapter::events::{
     ActionExecuted, CommitmentTreeRootAdded, ForwarderCallExecuted, TransactionExecuted,
 };
-use anoma_pa_solana_client::generated::verifier_router::accounts::VerifierEntry;
-use anoma_pa_solana_client::{
+use anoma_pa_solana_bindings::generated::verifier_router::accounts::VerifierEntry;
+use anoma_pa_solana_bindings::{
     accounts::decode_pa_state,
     constants::TXDATA_EXPIRY_SLOTS_DEFAULT,
     events::{cpi_event_discriminator, decode_cpi_event, EventDecodeError},
@@ -139,7 +139,7 @@ fn main() {
             .expect("fixture json");
     let tx_bytes = b64(&fixture.tx_b64);
     let transaction =
-        anoma_pa_solana_client::generated::protocol_adapter::types::Transaction::try_from_slice(
+        anoma_pa_solana_bindings::generated::protocol_adapter::types::Transaction::try_from_slice(
             &tx_bytes,
         )
         .expect("the fixture's tx_b64 is the Borsh encoding of the adapter's Transaction");

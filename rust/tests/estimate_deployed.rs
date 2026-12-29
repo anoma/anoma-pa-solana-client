@@ -5,11 +5,11 @@
 
 use std::time::Instant;
 
-use anoma_pa_solana_client::addresses::{protocol_adapter_address, Environment};
-use anoma_pa_solana_client::estimate::Estimate;
-use anoma_pa_solana_client::forwarders::Forwarders;
-use anoma_pa_solana_client::generated::protocol_adapter::error::ProtocolAdapterError;
-use anoma_pa_solana_client::submission::{read_deployed_adapter, Failure, Submission};
+use anoma_pa_solana_bindings::addresses::{protocol_adapter_address, Environment};
+use anoma_pa_solana_bindings::estimate::Estimate;
+use anoma_pa_solana_bindings::forwarders::Forwarders;
+use anoma_pa_solana_bindings::generated::protocol_adapter::error::ProtocolAdapterError;
+use anoma_pa_solana_bindings::submission::{read_deployed_adapter, Failure, Submission};
 use anoma_rm_risc0::transaction::Transaction;
 use base64::Engine;
 use solana_cluster_type::ClusterType;
