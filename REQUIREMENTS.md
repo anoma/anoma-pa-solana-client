@@ -151,7 +151,7 @@ In Rust, each builder is a thin function over the generated `client::accounts` a
 
 ### 3.8 Errors
 
-- The package gives each error that the PA returns, by the custom program error code that a failed transaction reports. That code is the Anchor `6000` plus the position of the error in the `PAError` of the program.
+- The package gives each error that the PA returns, by the custom program error code that a failed transaction reports. That code is the Anchor `6000` plus the number of the error in the `PAError` of the program. The number of a removed error is not used again.
   - In Rust, it is the generated `ProtocolAdapterError`, with `TryFrom<u32>` and `u32::from` for its code.
   - In TypeScript, it is the `errors` of the IDL (`idl.errors`), which `parseIdlErrors` and `translateError` of `@anchor-lang/core` read.
 - A test checks the Rust mapping against the names and codes of the IDL. Thus a caller matches errors by type, never by name or log text.
