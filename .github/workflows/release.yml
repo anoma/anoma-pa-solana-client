@@ -32,8 +32,6 @@ jobs:
           test "${GITHUB_REF_NAME}" = "bindings/v${version}"
       - name: npm ci
         run: npm ci
-      - name: npm run build
-        run: npm run build
       - name: npm pack
         run: npm pack
       - name: Attach the tarball to the tag's release
